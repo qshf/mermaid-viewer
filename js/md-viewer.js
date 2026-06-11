@@ -6,7 +6,7 @@ class MDViewer {
   constructor(fileManager) {
     this.fm = fileManager;
     this.currentMdPath = null;
-    this.mermaidIds = 0;
+    this.mermaidIdCounter = 0;
 
     if (typeof marked !== 'undefined') {
       marked.setOptions({ breaks: true, gfm: true });
@@ -22,7 +22,9 @@ class MDViewer {
   }
 
   /**
-   * 渲染 MD 文件到容器
+   * 渲染 MD 文件到容器。
+   * 策略：在 marked 解析前先把 mermaid 代码块替换成占位 HTML，
+   * marked 会将其视为块级 HTML 原样保留，然后直接对占位元素渲染 SVG。
    */
   async render(path, container, onLinkClick) {
     const file = this.fm.getFile(path);
@@ -33,49 +35,54 @@ class MDViewer {
     this.currentMdPath = path;
     const rawMd = file.content;
 
-    // 1. 提取 mermaid 代码块
-    const mermaidMap = {};
+    // 1. 提取 mermaid 块，同时替换为占位 HTML
+    const blocks = [];  // { id, code }
     const mermaidRe = /```mermaid\s*\n([\s\S]*?)```/g;
-    let match;
-    while ((match = mermaidRe.exec(rawMd)) !== null) {
-      const id = 'mermaid-' + (++this.mermaidIds);
-      mermaidMap[id] = match[1].trim();
-    }
 
-    // 2. marked 解析
-    this.mermaidIds = 0;
-    let html = marked.parse(rawMd);
-
-    // 3. 替换 mermaid 代码块为带 ID 的 wrapper
-    const codeRe = /<pre><code class="language-mermaid">[\s\S]*?<\/code><\/pre>/g;
-    const ids = Object.keys(mermaidMap);
-    let idx = 0;
-    html = html.replace(codeRe, () => {
-      const id = ids[idx++] || ('mermaid-x-' + Math.random());
-      return `<div class="mermaid-wrapper" data-mermaid-id="${id}">` +
-             `<div class="mermaid-target" id="${id}"><em>⏳ 渲染中...</em></div></div>`;
+    const processedMd = rawMd.replace(mermaidRe, (_, code) => {
+      const id = 'mermaid-' + (++this.mermaidIdCounter);
+      blocks.push({ id, code: code.trim() });
+      // 块级 div，marked 会原样保留
+      return `<div class="mermaid-wrapper"><div class="mermaid-target" id="${id}">⏳ 渲染中...</div></div>`;
     });
 
+    // 2. marked 解析处理后的 markdown
+    let html;
+    try {
+      html = marked.parse(processedMd);
+    } catch (e) {
+      html = `<div class="mermaid-error">Markdown 解析失败: ${this._esc(e.message)}</div>`;
+    }
     container.innerHTML = html;
 
-    // 4. 异步渲染 mermaid 图
-    for (const [id, code] of Object.entries(mermaidMap)) {
-      const target = container.querySelector('#' + id);
-      if (!target) continue;
-      try {
-        const { svg } = await mermaid.render(id + '-svg', code);
-        target.innerHTML = svg;
-        target.parentElement.style.cursor = 'pointer';
-      } catch (err) {
-        target.innerHTML = `<div class="mermaid-error">⚠️ Mermaid 渲染失败: ${this._escapeHtml(err.message)}</div>`;
-        target.parentElement.style.cursor = 'default';
+    // 3. 渲染 mermaid 图
+    if (typeof mermaid !== 'undefined') {
+      for (const block of blocks) {
+        const target = container.querySelector('#' + block.id);
+        if (!target) continue;
+        try {
+          const { svg } = await mermaid.render(block.id + '-s', block.code);
+          target.innerHTML = svg;
+          target.parentElement.style.cursor = 'pointer';
+        } catch (err) {
+          target.innerHTML = `<div class="mermaid-error">⚠️ Mermaid: ${this._esc(err.message)}</div>`;
+          target.parentElement.style.cursor = 'default';
+        }
+      }
+    } else {
+      // mermaid CDN 未加载
+      for (const block of blocks) {
+        const target = container.querySelector('#' + block.id);
+        if (target) {
+          target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid 库未加载，请检查网络</div>';
+        }
       }
     }
 
-    // 5. 拦截链接
+    // 4. 拦截链接
     this._interceptLinks(container, onLinkClick);
 
-    // 6. mermaid wrapper 点击 → 全屏查看
+    // 5. mermaid wrapper 点击 → 全屏
     container.querySelectorAll('.mermaid-wrapper').forEach(wrapper => {
       const svg = wrapper.querySelector('svg');
       if (!svg) return;
@@ -96,7 +103,6 @@ class MDViewer {
       const href = link.getAttribute('href');
       if (!href) return;
       if (href.startsWith('http://') || href.startsWith('https://') || href.startsWith('#')) return;
-
       link.addEventListener('click', (e) => {
         e.preventDefault();
         const resolved = this.fm.resolvePath(this.currentMdPath, href);
@@ -105,7 +111,7 @@ class MDViewer {
     });
   }
 
-  _escapeHtml(str) {
+  _esc(str) {
     const el = document.createElement('span');
     el.textContent = str;
     return el.innerHTML;
