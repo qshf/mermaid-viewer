@@ -1,5 +1,5 @@
 /* ================================================================
- * app.js — 主入口：上传、本地文件夹映射、编辑保存
+ * app.js — 主入口：上传、本地文件夹映射、编辑保存、文件变更监听
  * ================================================================ */
 
 (function () {
@@ -31,9 +31,10 @@
 
   // ---- 状态 ----
   let currentMdPath   = null;
-  let currentViewMode = null;    // 'md' | 'code'
-  let isEditing       = false;   // 编辑模式
-  let editFilePath    = null;    // 正在编辑的文件路径
+  let currentViewPath = null;    // 当前显示的文件（md 或代码）
+  let currentViewMode = null;
+  let isEditing       = false;
+  let editFilePath    = null;
   let isDirty         = false;
 
   // ---- 模式切换 ----
@@ -47,8 +48,10 @@
 
   function setCodeMode(contextLabel) {
     contentArea.className = 'content-area code-content';
-    backBar.classList.remove('hidden');
-    backContext.textContent = contextLabel || '';
+    if (contextLabel) {
+      backBar.classList.remove('hidden');
+      backContext.textContent = contextLabel;
+    }
     editorArea.classList.add('hidden');
     contentArea.classList.remove('hidden');
     currentViewMode = 'code';
@@ -57,6 +60,25 @@
   function setDirty(dirty) {
     isDirty = dirty;
     dirtyIndicator.classList.toggle('hidden', !dirty);
+  }
+
+  // ---- 刷新当前视图（供文件监听回调使用） ----
+  function refreshCurrentView() {
+    if (!currentViewPath) return;
+    if (isEditing && editFilePath === currentViewPath) {
+      // 正在编辑此文件 → 不刷新，只提示
+      showToast('⚠️ 磁盘文件已变更，你的编辑可能冲突', 'warn');
+      return;
+    }
+    const file = fm.getFile(currentViewPath);
+    if (!file) return;
+
+    if (file.type === 'md') {
+      mdv.render(currentViewPath, contentArea, handleMdLink);
+    } else if (currentViewMode === 'code') {
+      cv.show(currentViewPath, contentArea, null);
+    }
+    showToast('🔄 检测到外部变更，已自动刷新', 'info');
   }
 
   // ---- 编辑模式 ----
@@ -73,13 +95,10 @@
     editorArea.value = file.content;
     editorArea.focus();
 
-    // 根据文件类型设语言模式（仅 cosmetic）
     const ext = path.split('.').pop().toLowerCase();
-    if (['md','markdown'].includes(ext)) {
-      editorArea.style.fontFamily = 'inherit';
-    } else {
-      editorArea.style.fontFamily = '"SF Mono","Fira Code","Consolas",monospace';
-    }
+    editorArea.style.fontFamily = ['md','markdown'].includes(ext)
+      ? 'inherit'
+      : '"SF Mono","Fira Code","Consolas",monospace';
   }
 
   function exitEditMode(saveFirst) {
@@ -90,23 +109,22 @@
     editFilePath = null;
     btnEditToggle.textContent = '✏️ 编辑';
     btnEditToggle.classList.remove('active');
-
     editorArea.classList.add('hidden');
     contentArea.classList.remove('hidden');
 
-    // 重新渲染当前文件
     if (currentMdPath) {
       mdv.render(currentMdPath, contentArea, handleMdLink);
       currentFileLabel.textContent = currentMdPath;
+    } else if (currentViewMode === 'code' && currentViewPath) {
+      cv.show(currentViewPath, contentArea, null);
     }
   }
 
   btnEditToggle.addEventListener('click', () => {
     if (isEditing) {
-      exitEditMode(true); // 保存后退出
+      exitEditMode(true);
     } else {
-      // 进入编辑
-      const targetPath = currentMdPath || editFilePath;
+      const targetPath = currentMdPath || currentViewPath;
       if (targetPath && fm.getFile(targetPath)) {
         enterEditMode(targetPath);
       }
@@ -119,22 +137,16 @@
     const newContent = editorArea.value;
     const file = fm.getFile(editFilePath);
     if (!file) return;
-
-    // 更新内存
     file.content = newContent;
     setDirty(false);
 
-    // 如果有本地句柄，写回磁盘
     if (fsa.isNative) {
       fsa.saveFile(editFilePath, newContent).then(ok => {
-        if (ok) {
-          showSaveToast('已保存到磁盘');
-        }
+        if (ok) showToast('已保存到磁盘', 'ok');
       });
     }
   }
 
-  // Ctrl+S
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 's') {
       e.preventDefault();
@@ -142,20 +154,16 @@
     }
   });
 
-  // 编辑区内容变化 → 脏标记
   editorArea.addEventListener('input', () => {
     if (!isEditing || !editFilePath) return;
     const file = fm.getFile(editFilePath);
-    if (file && editorArea.value !== file.content) {
-      setDirty(true);
-    } else {
-      setDirty(false);
-    }
+    if (file && editorArea.value !== file.content) setDirty(true);
+    else setDirty(false);
   });
 
-  // 保存提示 toast
+  // ---- Toast ----
   let toastTimer = null;
-  function showSaveToast(msg) {
+  function showToast(msg, type) {
     let toast = document.getElementById('save-toast');
     if (!toast) {
       toast = document.createElement('div');
@@ -163,10 +171,12 @@
       toast.className = 'save-toast';
       document.body.appendChild(toast);
     }
-    toast.textContent = '✅ ' + msg;
+    const icons = { ok: '✅', warn: '⚠️', info: '🔄' };
+    toast.textContent = (icons[type] || '') + ' ' + msg;
+    toast.className = 'save-toast ' + (type === 'warn' ? 'warn' : '');
     toast.classList.add('visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove('visible'), 1800);
+    toastTimer = setTimeout(() => toast.classList.remove('visible'), 2200);
   }
 
   // ---- 返回 MD ----
@@ -174,31 +184,41 @@
     if (isEditing) exitEditMode(true);
     if (currentMdPath) {
       setMdMode();
-      const treeItem = fileTree.querySelector(`[data-path="${currentMdPath}"]`);
-      if (treeItem) {
-        fileTree.querySelectorAll('.tree-item.active').forEach(el => el.classList.remove('active'));
-        treeItem.classList.add('active');
-      }
+      highlightTreeItem(currentMdPath);
       currentFileLabel.textContent = currentMdPath;
       mdv.render(currentMdPath, contentArea, handleMdLink);
     }
   });
 
+  function highlightTreeItem(path) {
+    fileTree.querySelectorAll('.tree-item.active').forEach(el => el.classList.remove('active'));
+    const item = fileTree.querySelector(`[data-path="${path}"]`);
+    if (item) item.classList.add('active');
+  }
+
   // ---- 上传流程 ----
   async function onFilesLoaded() {
     const mdFiles = fm.getMdFiles();
     ui.showUploadOverlay(false);
-
     fm.renderTree(fileTree, (node) => handleFileClick(node));
 
     if (mdFiles.length > 0) {
       const readme = mdFiles.find(p => p.toLowerCase().includes('readme'));
       const firstMd = readme || mdFiles[0];
-      const treeItem = fileTree.querySelector(`[data-path="${firstMd}"]`);
-      if (treeItem) treeItem.classList.add('active');
+      highlightTreeItem(firstMd);
       currentFileLabel.textContent = firstMd;
       setMdMode();
       await mdv.render(firstMd, contentArea, handleMdLink);
+    }
+
+    // 启动文件监听
+    if (fsa.isNative) {
+      fsa.startWatching((changedPaths) => {
+        console.log('📁 磁盘变更:', changedPaths);
+        if (changedPaths.includes(currentViewPath)) {
+          refreshCurrentView();
+        }
+      });
     }
   }
 
@@ -246,13 +266,13 @@
     if (success) await onFilesLoaded();
   });
 
-  // 打开本地文件夹（FS Access API）
+  // 打开本地文件夹
   btnOpenNative.addEventListener('click', async () => {
     try {
       await fsa.openDirectory();
       await onFilesLoaded();
     } catch (err) {
-      if (err.name === 'AbortError') return; // 用户取消
+      if (err.name === 'AbortError') return;
       alert('打开失败：' + err.message);
     }
   });
@@ -260,6 +280,7 @@
   // 重新打开
   btnReupload.addEventListener('click', () => {
     if (isEditing) exitEditMode(true);
+    fsa.stopWatching();
     fm.reset();
     fileTree.innerHTML = '';
     contentArea.className = 'content-area md-content';
@@ -269,6 +290,7 @@
     backBar.classList.add('hidden');
     currentFileLabel.textContent = '';
     currentMdPath = null;
+    currentViewPath = null;
     currentViewMode = null;
     isEditing = false;
     editFilePath = null;
@@ -282,11 +304,9 @@
   function handleFileClick(node) {
     if (isEditing) exitEditMode(true);
 
-    fileTree.querySelectorAll('.tree-item.active').forEach(el => el.classList.remove('active'));
-    const treeItem = fileTree.querySelector(`[data-path="${node.path}"]`);
-    if (treeItem) treeItem.classList.add('active');
-
+    highlightTreeItem(node.path);
     currentFileLabel.textContent = node.path;
+    currentViewPath = node.path;
 
     if (node.type === 'md') {
       currentMdPath = node.path;
@@ -312,14 +332,12 @@
       return;
     }
 
+    currentViewPath = targetPath;
+
     if (file.type === 'md') {
       currentMdPath = targetPath;
       setMdMode();
-      const treeItem = fileTree.querySelector(`[data-path="${targetPath}"]`);
-      if (treeItem) {
-        fileTree.querySelectorAll('.tree-item.active').forEach(el => el.classList.remove('active'));
-        treeItem.classList.add('active');
-      }
+      highlightTreeItem(targetPath);
       currentFileLabel.textContent = targetPath;
       mdv.render(targetPath, contentArea, handleMdLink);
     } else {
@@ -336,6 +354,5 @@
     }
   });
 
-  console.log('✅ Mermaid Viewer 已就绪 (编辑模式: ' +
-    (fsa.isNative ? '本地文件夹可写' : '内存模式') + ')');
+  console.log('✅ Mermaid Viewer 已就绪');
 })();
