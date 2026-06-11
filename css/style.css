@@ -354,3 +354,50 @@ body {
   .content-area.md-content { padding: 20px 16px; }
   .mermaid-wrapper { padding: 14px 12px 18px; }
 }
+
+/* ===== 编辑模式 ===== */
+.editor-area {
+  flex: 1; width: 100%; border: none; outline: none;
+  resize: none; padding: 20px 24px;
+  font-size: 14px; line-height: 1.7;
+  color: var(--text); background: #fafafa;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  tab-size: 4;
+}
+.editor-area:focus { background: #fff; }
+
+.btn-edit-toggle.active {
+  background: var(--accent); color: #fff;
+}
+
+/* 脏标记 */
+.dirty-indicator {
+  color: var(--accent); font-size: 18px; font-weight: bold;
+  animation: pulse-dot 1.2s ease-in-out infinite;
+  margin-right: 8px;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}
+
+/* 保存提示 */
+.save-toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  background: #16a34a; color: #fff; padding: 8px 20px;
+  border-radius: 6px; font-size: 13px; font-weight: 600;
+  z-index: 9999; opacity: 0; transition: opacity 0.3s;
+  pointer-events: none; box-shadow: var(--shadow);
+}
+.save-toast.visible { opacity: 1; }
+
+/* 本地文件夹按钮 */
+.btn-native {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 10px 20px; border: 2px dashed var(--primary);
+  border-radius: var(--radius); font-size: 14px; cursor: pointer;
+  transition: var(--transition); font-family: inherit;
+  background: var(--primary-light); color: var(--primary);
+  width: 100%; justify-content: center;
+}
+.btn-native:hover { background: #e0e7ff; border-color: #4338ca; }

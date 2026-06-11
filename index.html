@@ -19,8 +19,8 @@
         <line x1="12" y1="3" x2="12" y2="15"/>
       </svg>
     </div>
-    <h2>拖拽文件夹或选择 Zip 文件</h2>
-    <p>支持 .zip 压缩包和文件夹拖放</p>
+    <h2>选择项目文件</h2>
+    <p>支持 Zip 压缩包、文件夹拖放、或直接打开本地目录（可编辑保存）</p>
     <div class="upload-buttons">
       <label class="btn btn-primary" id="btn-select-zip">
         选择 Zip 文件
@@ -31,6 +31,11 @@
         <input type="file" id="folder-input" webkitdirectory hidden>
       </label>
     </div>
+    <div class="upload-buttons">
+      <button class="btn btn-native" id="btn-open-native">
+        📂 打开本地文件夹（可编辑保存）
+      </button>
+    </div>
     <p class="upload-hint">也可直接拖拽到此处</p>
   </div>
 </div>
@@ -40,22 +45,21 @@
   <header id="toolbar">
     <span class="logo">📊 Mermaid Viewer</span>
     <span id="current-file" class="current-file"></span>
+    <span id="dirty-indicator" class="dirty-indicator hidden" title="有未保存的更改">●</span>
     <div class="toolbar-actions">
-      <button id="btn-reupload" class="btn btn-sm" title="重新上传">📁 重新上传</button>
+      <button id="btn-edit-toggle" class="btn btn-sm" title="编辑 / 预览">✏️ 编辑</button>
+      <button id="btn-reupload" class="btn btn-sm" title="重新打开">📁 打开</button>
     </div>
   </header>
 
   <div id="main-container">
-    <!-- 左栏：文件树 -->
     <aside id="left-panel">
       <div class="panel-header">📂 文件浏览</div>
       <div id="file-tree" class="file-tree"></div>
     </aside>
 
-    <!-- 分隔线 -->
     <div class="resizer" id="resizer-left"></div>
 
-    <!-- 中栏：所有内容 -->
     <main id="center-panel">
       <div id="back-bar" class="back-bar hidden">
         <button id="btn-back" class="btn-back">← 返回文档</button>
@@ -64,6 +68,8 @@
       <div id="content-area" class="content-area md-content">
         <div class="placeholder">👈 从左侧文件树选择一个文件</div>
       </div>
+      <!-- 编辑模式 textarea -->
+      <textarea id="editor-area" class="editor-area hidden" spellcheck="false"></textarea>
     </main>
   </div>
 </div>
@@ -93,6 +99,7 @@
 
 <!-- 应用脚本 -->
 <script src="js/file-manager.js"></script>
+<script src="js/fs-access.js"></script>
 <script src="js/md-viewer.js"></script>
 <script src="js/code-viewer.js"></script>
 <script src="js/ui.js"></script>

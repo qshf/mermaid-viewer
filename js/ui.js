@@ -57,8 +57,9 @@ class UI {
 
   /* ---------- Ctrl+滚轮 内容区缩放 ---------- */
 
-  _initContentZoom() {
+_initContentZoom() {
     const contentArea = document.getElementById('content-area');
+    const editorArea  = document.getElementById('editor-area');
     if (!contentArea) return;
 
     // 缩放指示器
@@ -76,34 +77,36 @@ class UI {
       hideTimer = setTimeout(() => indicator.classList.remove('visible'), 1200);
     };
 
-    const applyZoom = () => {
+    this._applyContentZoom = () => {
       contentArea.style.zoom = this.contentZoom;
-      // 代码模式下也保持缩放
+      if (editorArea) editorArea.style.zoom = this.contentZoom;
       showIndicator();
     };
 
-    // Ctrl + 滚轮缩放
-    contentArea.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey && !e.metaKey) return;  // 只在按住 Ctrl/Cmd 时
-      e.preventDefault();
+    // Ctrl + 滚轮缩放（绑定到 center-panel 以覆盖内容区和编辑区）
+    const centerPanel = document.getElementById('center-panel');
+    if (centerPanel) {
+      centerPanel.addEventListener('wheel', (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
 
-      const factor = e.deltaY > 0 ? 0.9 : 1.1;
-      const newZoom = Math.max(0.2, Math.min(4, this.contentZoom * factor));
-      if (newZoom === this.contentZoom) return;
+        const factor = e.deltaY > 0 ? 0.9 : 1.1;
+        const newZoom = Math.max(0.2, Math.min(4, this.contentZoom * factor));
+        if (newZoom === this.contentZoom) return;
 
-      this.contentZoom = newZoom;
-      applyZoom();
-    }, { passive: false });
+        this.contentZoom = newZoom;
+        this._applyContentZoom();
+      }, { passive: false });
+    }
 
     // Ctrl+0 重置
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === '0') {
-        // 只在 mermaid 全屏关闭时才重置内容缩放
         const overlay = document.getElementById('mermaid-overlay');
         if (overlay && !overlay.classList.contains('hidden')) return;
         e.preventDefault();
         this.contentZoom = 1;
-        applyZoom();
+        this._applyContentZoom();
       }
     });
 
