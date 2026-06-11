@@ -1,0 +1,313 @@
+/* ===== CSS 变量 & 基础 ===== */
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --border: #e2e8f0;
+  --text: #1e293b;
+  --text-muted: #64748b;
+  --primary: #4f46e5;
+  --primary-light: #eef2ff;
+  --accent: #f59e0b;
+  --danger: #ef4444;
+  --radius: 8px;
+  --shadow: 0 1px 3px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.06);
+  --shadow-lg: 0 10px 40px rgba(0,0,0,.15);
+  --transition: 0.2s ease;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+               "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  overflow: hidden;
+}
+
+.hidden { display: none !important; }
+
+/* ===== 按钮 ===== */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 10px 20px; border: none; border-radius: var(--radius);
+  font-size: 14px; cursor: pointer; transition: var(--transition);
+  font-family: inherit;
+}
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:hover { background: #4338ca; }
+.btn-secondary { background: var(--border); color: var(--text); }
+.btn-secondary:hover { background: #cbd5e1; }
+.btn-sm { padding: 6px 12px; font-size: 12px; }
+
+/* ===== 上传遮罩 ===== */
+#upload-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+.upload-box {
+  background: #fff; border-radius: 16px; padding: 48px;
+  text-align: center; box-shadow: var(--shadow-lg);
+  max-width: 500px; width: 90%;
+}
+.upload-icon { margin-bottom: 16px; }
+.upload-box h2 { font-size: 22px; margin-bottom: 8px; color: var(--text); }
+.upload-box p  { font-size: 14px; color: var(--text-muted); margin-bottom: 24px; }
+.upload-buttons { display: flex; gap: 12px; justify-content: center; margin-bottom: 16px; }
+.upload-hint { font-size: 12px; color: var(--text-muted); }
+
+#upload-overlay.drag-over .upload-box {
+  border: 3px dashed var(--primary);
+  background: var(--primary-light);
+}
+
+/* ===== 主界面 ===== */
+#app { display: flex; flex-direction: column; height: 100vh; }
+
+#toolbar {
+  display: flex; align-items: center; gap: 16px;
+  padding: 0 20px; height: 48px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.logo { font-weight: 700; font-size: 16px; }
+.current-file { font-size: 13px; color: var(--text-muted); flex: 1; }
+.toolbar-actions { display: flex; gap: 8px; }
+
+/* ===== 双栏布局 ===== */
+#main-container { display: flex; flex: 1; overflow: hidden; }
+
+.panel-header {
+  padding: 12px 16px; font-size: 13px; font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0; user-select: none;
+}
+
+/* 左栏：文件树 */
+#left-panel {
+  width: 240px; min-width: 160px;
+  background: var(--surface); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.file-tree { flex: 1; overflow-y: auto; padding: 4px 0; }
+
+/* 中栏：内容区 */
+#center-panel {
+  flex: 1; min-width: 300px;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface);
+}
+
+/* 返回栏 */
+.back-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 16px; background: #fffbeb;
+  border-bottom: 1px solid #fde68a; flex-shrink: 0; font-size: 13px;
+}
+.btn-back {
+  background: none; border: none; color: var(--primary);
+  cursor: pointer; font-size: 13px; font-family: inherit;
+  font-weight: 600; padding: 2px 8px; border-radius: 4px;
+  transition: background var(--transition);
+}
+.btn-back:hover { background: #fef3c7; }
+#back-context { color: var(--text-muted); }
+
+/* 内容区通用 */
+.content-area { flex: 1; overflow-y: auto; }
+
+/* MD 内容模式 */
+.content-area.md-content {
+  padding: 32px 40px; line-height: 1.8;
+}
+
+/* 代码内容模式 */
+.content-area.code-content {
+  padding: 0; background: #1e293b;
+}
+
+.placeholder {
+  display: flex; align-items: center; justify-content: center;
+  height: 100%; color: var(--text-muted); font-size: 14px;
+}
+.content-area.code-content .placeholder {
+  color: #94a3b8; background: #1e293b;
+}
+
+/* 分隔线 */
+.resizer {
+  width: 4px; cursor: col-resize;
+  background: transparent; transition: background var(--transition);
+  flex-shrink: 0; z-index: 10;
+}
+.resizer:hover, .resizer.active { background: var(--primary); }
+
+/* ===== 文件树（可折叠） ===== */
+.file-tree .tree-item {
+  display: flex; align-items: center; gap: 4px;
+  padding: 5px 8px; font-size: 13px;
+  white-space: nowrap; user-select: none;
+  transition: background var(--transition);
+  border-radius: 4px; margin: 0 4px;
+}
+.file-tree .tree-item:hover { background: var(--primary-light); }
+.file-tree .tree-item.active { background: #dbeafe; color: var(--primary); font-weight: 600; }
+
+/* 箭头（折叠指示器） */
+.file-tree .tree-item .arrow {
+  width: 14px; text-align: center; font-size: 10px;
+  color: var(--text-muted); flex-shrink: 0; display: inline-block;
+}
+.file-tree .tree-file .arrow { visibility: hidden; }
+
+/* 图标 */
+.file-tree .tree-item .icon { width: 18px; text-align: center; font-size: 14px; flex-shrink: 0; }
+
+/* 目录可点 */
+.file-tree .tree-dir { cursor: pointer; }
+
+/* 折叠/展开 */
+.tree-branch > .tree-children { overflow: hidden; }
+.tree-branch.collapsed > .tree-children { display: none; }
+
+/* ===== MD 内容排版 ===== */
+.md-content h1, .md-content h2, .md-content h3,
+.md-content h4, .md-content h5, .md-content h6 {
+  margin-top: 24px; margin-bottom: 12px; line-height: 1.3;
+}
+.md-content h1 { font-size: 28px; border-bottom: 2px solid var(--border); padding-bottom: 8px; }
+.md-content h2 { font-size: 22px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.md-content p { margin-bottom: 12px; }
+.md-content code {
+  background: #f1f5f9; padding: 2px 6px; border-radius: 4px;
+  font-size: 0.9em; font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+}
+.md-content pre {
+  background: #1e293b; color: #e2e8f0; padding: 16px;
+  border-radius: var(--radius); overflow-x: auto; margin-bottom: 16px;
+}
+.md-content pre code { background: none; padding: 0; color: inherit; }
+.md-content a {
+  color: var(--primary); text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+.md-content a:hover { border-color: var(--primary); }
+.md-content blockquote {
+  border-left: 4px solid var(--primary);
+  padding-left: 16px; color: var(--text-muted); margin: 12px 0;
+}
+.md-content table {
+  border-collapse: collapse; width: 100%; margin-bottom: 16px;
+}
+.md-content th, .md-content td {
+  border: 1px solid var(--border); padding: 8px 12px; text-align: left;
+}
+.md-content th { background: #f8fafc; font-weight: 600; }
+.md-content img { max-width: 100%; border-radius: var(--radius); }
+
+/* Mermaid 容器 */
+.mermaid-wrapper {
+  position: relative; margin: 16px 0; padding: 16px;
+  background: #fff; border: 1px solid var(--border);
+  border-radius: var(--radius); cursor: pointer;
+  overflow: auto; max-height: 500px;
+  transition: box-shadow var(--transition);
+}
+.mermaid-wrapper:hover {
+  box-shadow: var(--shadow); border-color: var(--primary);
+}
+.mermaid-wrapper svg { display: block; max-width: 100%; height: auto; }
+.mermaid-wrapper::after {
+  content: "🔍 点击放大";
+  position: absolute; top: 8px; right: 12px;
+  font-size: 11px; color: var(--text-muted);
+  background: var(--surface); padding: 2px 8px;
+  border-radius: 4px; opacity: 0;
+  transition: opacity var(--transition);
+}
+.mermaid-wrapper:hover::after { opacity: 1; }
+
+.mermaid-error {
+  background: #fef2f2; border: 1px solid #fecaca;
+  color: var(--danger); padding: 12px 16px;
+  border-radius: var(--radius); font-size: 13px; margin: 16px 0;
+}
+
+/* ===== 代码视图（中栏内） ===== */
+.code-content .code-table {
+  width: 100%; border-collapse: collapse;
+}
+.code-content .code-table td {
+  vertical-align: top; padding: 0;
+}
+.code-content .code-table .line-num {
+  text-align: right; padding: 0 12px 0 16px;
+  color: #64748b; user-select: none; font-size: 12px;
+  background: #0f172a; min-width: 48px;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  line-height: 1.6;
+}
+.code-content .code-table .line-code {
+  padding: 0 16px 0 12px; white-space: pre;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  font-size: 13px; line-height: 1.6; color: #e2e8f0;
+}
+
+/* 行高亮 */
+.line-highlight {
+  background: rgba(245, 158, 11, 0.25) !important;
+  animation: flash 2s ease-out;
+}
+@keyframes flash {
+  0%   { background: rgba(245, 158, 11, 0.6); }
+  100% { background: rgba(245, 158, 11, 0); }
+}
+.line-highlight-static {
+  background: rgba(245, 158, 11, 0.15);
+  border-left: 3px solid var(--accent);
+}
+
+/* ===== 全屏 Mermaid 查看器 ===== */
+.overlay {
+  position: fixed; inset: 0; z-index: 2000;
+  background: rgba(15, 23, 42, 0.9);
+  display: flex; flex-direction: column;
+}
+.overlay-toolbar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 16px; background: rgba(30, 41, 59, 0.95);
+  color: #e2e8f0; flex-shrink: 0;
+}
+.overlay-title { font-size: 14px; font-weight: 600; flex: 1; }
+.overlay-actions { display: flex; gap: 4px; }
+.overlay-actions button {
+  background: rgba(255,255,255,.1); border: none; color: #e2e8f0;
+  padding: 6px 10px; border-radius: 4px; cursor: pointer;
+  font-size: 14px; transition: background var(--transition);
+}
+.overlay-actions button:hover { background: rgba(255,255,255,.2); }
+
+.mermaid-stage {
+  flex: 1; overflow: hidden; position: relative;
+  display: flex; align-items: center; justify-content: center;
+  cursor: grab;
+}
+.mermaid-stage:active { cursor: grabbing; }
+.mermaid-stage svg { transform-origin: 0 0; }
+
+.zoom-indicator {
+  position: absolute; bottom: 16px; right: 16px;
+  background: rgba(0,0,0,.5); color: #fff;
+  padding: 4px 10px; border-radius: 4px;
+  font-size: 12px; pointer-events: none;
+}
+
+/* ===== 响应式 ===== */
+@media (max-width: 768px) {
+  #main-container { flex-direction: column; }
+  #left-panel { width: 100%; max-height: 200px; }
+  .resizer { display: none; }
+  .content-area.md-content { padding: 20px 16px; }
+}

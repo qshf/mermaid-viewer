@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mermaid 文档查看器</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.9.0/styles/github.min.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- 上传遮罩 -->
+<div id="upload-overlay">
+  <div class="upload-box">
+    <div class="upload-icon">
+      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#4f46e5" stroke-width="1.5">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+    </div>
+    <h2>拖拽文件夹或选择 Zip 文件</h2>
+    <p>支持 .zip 压缩包和文件夹拖放</p>
+    <div class="upload-buttons">
+      <label class="btn btn-primary" id="btn-select-zip">
+        选择 Zip 文件
+        <input type="file" id="zip-input" accept=".zip" hidden>
+      </label>
+      <label class="btn btn-secondary" id="btn-select-folder">
+        选择文件夹
+        <input type="file" id="folder-input" webkitdirectory hidden>
+      </label>
+    </div>
+    <p class="upload-hint">也可直接拖拽到此处</p>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div id="app" class="hidden">
+  <header id="toolbar">
+    <span class="logo">📊 Mermaid Viewer</span>
+    <span id="current-file" class="current-file"></span>
+    <div class="toolbar-actions">
+      <button id="btn-reupload" class="btn btn-sm" title="重新上传">📁 重新上传</button>
+    </div>
+  </header>
+
+  <div id="main-container">
+    <!-- 左栏：文件树 -->
+    <aside id="left-panel">
+      <div class="panel-header">📂 文件浏览</div>
+      <div id="file-tree" class="file-tree"></div>
+    </aside>
+
+    <!-- 分隔线 -->
+    <div class="resizer" id="resizer-left"></div>
+
+    <!-- 中栏：所有内容 -->
+    <main id="center-panel">
+      <div id="back-bar" class="back-bar hidden">
+        <button id="btn-back" class="btn-back">← 返回文档</button>
+        <span id="back-context"></span>
+      </div>
+      <div id="content-area" class="content-area md-content">
+        <div class="placeholder">👈 从左侧文件树选择一个文件</div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- Mermaid 全屏查看器 -->
+<div id="mermaid-overlay" class="overlay hidden">
+  <div class="overlay-toolbar">
+    <span class="overlay-title">Mermaid 图表</span>
+    <div class="overlay-actions">
+      <button id="btn-zoom-in" title="放大">🔍+</button>
+      <button id="btn-zoom-out" title="缩小">🔍-</button>
+      <button id="btn-zoom-reset" title="重置">↺</button>
+      <button id="btn-zoom-fit" title="适应窗口">⊞</button>
+      <button id="btn-download-svg" title="下载 SVG">⬇</button>
+      <button id="btn-close-overlay" title="关闭">✕</button>
+    </div>
+  </div>
+  <div id="mermaid-stage" class="mermaid-stage"></div>
+  <div class="zoom-indicator" id="zoom-indicator">100%</div>
+</div>
+
+<!-- JS 库 -->
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.1/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.0/dist/mermaid.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.9.0/highlight.min.js"></script>
+
+<!-- 应用脚本 -->
+<script src="js/file-manager.js"></script>
+<script src="js/md-viewer.js"></script>
+<script src="js/code-viewer.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
