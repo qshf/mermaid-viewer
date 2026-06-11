@@ -13,6 +13,12 @@
   --shadow: 0 1px 3px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.06);
   --shadow-lg: 0 10px 40px rgba(0,0,0,.15);
   --transition: 0.2s ease;
+
+  /* VS Code 暗色代码区 */
+  --code-bg: #1e1e1e;
+  --code-gutter: #1e1e1e;
+  --code-gutter-fg: #858585;
+  --code-fg: #d4d4d4;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -85,7 +91,6 @@ body {
   flex-shrink: 0; user-select: none;
 }
 
-/* 左栏：文件树 */
 #left-panel {
   width: 240px; min-width: 160px;
   background: var(--surface); border-right: 1px solid var(--border);
@@ -93,14 +98,12 @@ body {
 }
 .file-tree { flex: 1; overflow-y: auto; padding: 4px 0; }
 
-/* 中栏：内容区 */
 #center-panel {
   flex: 1; min-width: 300px;
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--surface);
 }
 
-/* 返回栏 */
 .back-bar {
   display: flex; align-items: center; gap: 12px;
   padding: 8px 16px; background: #fffbeb;
@@ -115,7 +118,6 @@ body {
 .btn-back:hover { background: #fef3c7; }
 #back-context { color: var(--text-muted); }
 
-/* 内容区通用 */
 .content-area { flex: 1; overflow-y: auto; }
 
 /* MD 内容模式 */
@@ -125,7 +127,7 @@ body {
 
 /* 代码内容模式 */
 .content-area.code-content {
-  padding: 0; background: #1e293b;
+  padding: 0; background: var(--code-bg);
 }
 
 .placeholder {
@@ -133,10 +135,9 @@ body {
   height: 100%; color: var(--text-muted); font-size: 14px;
 }
 .content-area.code-content .placeholder {
-  color: #94a3b8; background: #1e293b;
+  color: #6a6a6a; background: var(--code-bg);
 }
 
-/* 分隔线 */
 .resizer {
   width: 4px; cursor: col-resize;
   background: transparent; transition: background var(--transition);
@@ -155,20 +156,16 @@ body {
 .file-tree .tree-item:hover { background: var(--primary-light); }
 .file-tree .tree-item.active { background: #dbeafe; color: var(--primary); font-weight: 600; }
 
-/* 箭头（折叠指示器） */
 .file-tree .tree-item .arrow {
   width: 14px; text-align: center; font-size: 10px;
   color: var(--text-muted); flex-shrink: 0; display: inline-block;
 }
 .file-tree .tree-file .arrow { visibility: hidden; }
 
-/* 图标 */
 .file-tree .tree-item .icon { width: 18px; text-align: center; font-size: 14px; flex-shrink: 0; }
 
-/* 目录可点 */
 .file-tree .tree-dir { cursor: pointer; }
 
-/* 折叠/展开 */
 .tree-branch > .tree-children { overflow: hidden; }
 .tree-branch.collapsed > .tree-children { display: none; }
 
@@ -235,7 +232,7 @@ body {
   border-radius: var(--radius); font-size: 13px; margin: 16px 0;
 }
 
-/* ===== 代码视图（中栏内） ===== */
+/* ===== 代码视图（VS Code 风格） ===== */
 .code-content .code-table {
   width: 100%; border-collapse: collapse;
 }
@@ -243,36 +240,38 @@ body {
   vertical-align: top; padding: 0;
 }
 .code-content .code-table .line-num {
-  text-align: right; padding: 0 12px 0 16px;
-  color: #64748b; user-select: none; font-size: 12px;
-  background: #0f172a; min-width: 48px;
+  text-align: right; padding: 0 14px 0 10px;
+  color: var(--code-gutter-fg); user-select: none;
+  font-size: 12px; min-width: 52px;
   font-family: "SF Mono", "Fira Code", "Consolas", monospace;
-  line-height: 1.6;
+  line-height: 1.6; background: var(--code-gutter);
+  border-right: 1px solid #2d2d2d;
 }
 .code-content .code-table .line-code {
-  padding: 0 16px 0 12px; white-space: pre;
+  padding: 0 16px; white-space: pre;
   font-family: "SF Mono", "Fira Code", "Consolas", monospace;
-  font-size: 13px; line-height: 1.6; color: #e2e8f0;
+  font-size: 13px; line-height: 1.6;
+  color: var(--code-fg);
 }
 
 /* 行高亮 */
 .line-highlight {
-  background: rgba(245, 158, 11, 0.25) !important;
+  background: rgba(245, 158, 11, 0.18) !important;
   animation: flash 2s ease-out;
 }
 @keyframes flash {
-  0%   { background: rgba(245, 158, 11, 0.6); }
+  0%   { background: rgba(245, 158, 11, 0.5); }
   100% { background: rgba(245, 158, 11, 0); }
 }
 .line-highlight-static {
-  background: rgba(245, 158, 11, 0.15);
+  background: rgba(245, 158, 11, 0.12);
   border-left: 3px solid var(--accent);
 }
 
 /* ===== 全屏 Mermaid 查看器 ===== */
 .overlay {
   position: fixed; inset: 0; z-index: 2000;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(15, 23, 42, 0.92);
   display: flex; flex-direction: column;
 }
 .overlay-toolbar {
