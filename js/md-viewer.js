@@ -1,5 +1,5 @@
 /* ================================================================
- * md-viewer.js — Markdown 解析 + Mermaid 渲染 + 链接拦截
+ * md-viewer.js — Markdown 解析 + 代码高亮 + Mermaid 渲染 + 链接拦截
  * ================================================================ */
 
 class MDViewer {
@@ -42,11 +42,6 @@ class MDViewer {
     }
   }
 
-  /**
-   * 渲染 MD 文件到容器。
-   * 策略：在 marked 解析前先把 mermaid 代码块替换成占位 HTML，
-   * marked 会将其视为块级 HTML 原样保留，然后直接对占位元素渲染 SVG。
-   */
   async render(path, container, onLinkClick) {
     const file = this.fm.getFile(path);
     if (!file) {
@@ -56,18 +51,16 @@ class MDViewer {
     this.currentMdPath = path;
     const rawMd = file.content;
 
-    // 1. 提取 mermaid 块，同时替换为占位 HTML
-    const blocks = [];  // { id, code }
+    // 1. 替换 mermaid 块为占位 HTML
+    const blocks = [];
     const mermaidRe = /```mermaid\s*\n([\s\S]*?)```/g;
-
     const processedMd = rawMd.replace(mermaidRe, (_, code) => {
       const id = 'mermaid-' + (++this.mermaidIdCounter);
       blocks.push({ id, code: code.trim() });
-      // 块级 div，marked 会原样保留
       return `<div class="mermaid-wrapper"><div class="mermaid-target" id="${id}">⏳ 渲染中...</div></div>`;
     });
 
-    // 2. marked 解析处理后的 markdown
+    // 2. marked 解析
     let html;
     try {
       html = marked.parse(processedMd);
@@ -76,7 +69,20 @@ class MDViewer {
     }
     container.innerHTML = html;
 
-    // 3. 渲染 mermaid 图
+    // 3. 代码块语法高亮（VS Code 风格）
+    if (typeof hljs !== 'undefined') {
+      container.querySelectorAll('pre code[class*="language-"]').forEach(codeEl => {
+        // 跳过 mermaid（已替换为 wrapper）
+        if (codeEl.className.includes('language-mermaid')) return;
+        try {
+          hljs.highlightElement(codeEl);
+          // 给父级 pre 加上 hljs 主题 class
+          codeEl.parentElement.classList.add('hljs');
+        } catch (_) {}
+      });
+    }
+
+    // 4. 渲染 mermaid 图
     if (typeof mermaid !== 'undefined') {
       for (const block of blocks) {
         const target = container.querySelector('#' + block.id);
@@ -92,7 +98,6 @@ class MDViewer {
         }
       }
     } else {
-      // mermaid CDN 未加载
       for (const block of blocks) {
         const target = container.querySelector('#' + block.id);
         if (target) {
@@ -101,10 +106,10 @@ class MDViewer {
       }
     }
 
-    // 4. 拦截链接
+    // 5. 拦截链接
     this._interceptLinks(container, onLinkClick);
 
-    // 5. mermaid wrapper 点击 → 全屏
+    // 6. mermaid 点击 → 全屏
     container.querySelectorAll('.mermaid-wrapper').forEach(wrapper => {
       const svg = wrapper.querySelector('svg');
       if (!svg) return;
@@ -135,7 +140,6 @@ class MDViewer {
 
   _prepareMermaidSvg(svg) {
     if (!svg) return;
-
     svg.classList.add('mermaid-svg');
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svg.setAttribute('role', 'img');
@@ -146,9 +150,6 @@ class MDViewer {
       svg.dataset.diagramHeight = String(viewBox.height);
       svg.style.setProperty('--mermaid-natural-width', `${viewBox.width}px`);
     }
-
-    // Mermaid often emits fixed height values. Let CSS scale the preview from
-    // the viewBox so long diagrams are not clipped inside the document.
     svg.removeAttribute('height');
   }
 
