@@ -14,9 +14,30 @@ class MDViewer {
     if (typeof mermaid !== 'undefined') {
       mermaid.initialize({
         startOnLoad: false,
-        theme: 'default',
+        theme: 'base',
         securityLevel: 'loose',
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
+        flowchart: {
+          curve: 'basis',
+          htmlLabels: true,
+          useMaxWidth: true,
+        },
+        themeVariables: {
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
+          fontSize: '16px',
+          primaryColor: '#f4f7ff',
+          primaryTextColor: '#1e293b',
+          primaryBorderColor: '#7c8cf8',
+          lineColor: '#475569',
+          secondaryColor: '#fff7ed',
+          secondaryTextColor: '#1e293b',
+          secondaryBorderColor: '#fb923c',
+          tertiaryColor: '#ecfdf5',
+          tertiaryBorderColor: '#10b981',
+          edgeLabelBackground: '#ffffff',
+          clusterBkg: '#f8fafc',
+          clusterBorder: '#cbd5e1',
+        },
       });
     }
   }
@@ -63,6 +84,7 @@ class MDViewer {
         try {
           const { svg } = await mermaid.render(block.id + '-s', block.code);
           target.innerHTML = svg;
+          this._prepareMermaidSvg(target.querySelector('svg'));
           target.parentElement.style.cursor = 'pointer';
         } catch (err) {
           target.innerHTML = `<div class="mermaid-error">⚠️ Mermaid: ${this._esc(err.message)}</div>`;
@@ -109,6 +131,25 @@ class MDViewer {
         if (onLinkClick) onLinkClick(resolved.path, resolved.anchor);
       });
     });
+  }
+
+  _prepareMermaidSvg(svg) {
+    if (!svg) return;
+
+    svg.classList.add('mermaid-svg');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    svg.setAttribute('role', 'img');
+
+    const viewBox = svg.viewBox?.baseVal;
+    if (viewBox && viewBox.width && viewBox.height) {
+      svg.dataset.diagramWidth = String(viewBox.width);
+      svg.dataset.diagramHeight = String(viewBox.height);
+      svg.style.setProperty('--mermaid-natural-width', `${viewBox.width}px`);
+    }
+
+    // Mermaid often emits fixed height values. Let CSS scale the preview from
+    // the viewBox so long diagrams are not clipped inside the document.
+    svg.removeAttribute('height');
   }
 
   _esc(str) {

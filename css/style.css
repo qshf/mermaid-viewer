@@ -206,21 +206,44 @@ body {
 
 /* Mermaid 容器 */
 .mermaid-wrapper {
-  position: relative; margin: 16px 0; padding: 16px;
-  background: #fff; border: 1px solid var(--border);
+  position: relative; margin: 18px 0 24px; padding: 18px 20px 22px;
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+  border: 1px solid #dbe4f0;
   border-radius: var(--radius); cursor: pointer;
-  overflow: auto; max-height: 500px;
-  transition: box-shadow var(--transition);
+  overflow-x: auto; overflow-y: visible;
+  transition: border-color var(--transition), box-shadow var(--transition);
 }
 .mermaid-wrapper:hover {
-  box-shadow: var(--shadow); border-color: var(--primary);
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+  border-color: #93a4ff;
 }
-.mermaid-wrapper svg { display: block; max-width: 100%; height: auto; }
+.mermaid-target {
+  min-width: min-content;
+}
+.mermaid-wrapper svg {
+  display: block;
+  width: min(var(--mermaid-natural-width, 100%), 100%);
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.mermaid-wrapper .node rect,
+.mermaid-wrapper .node polygon,
+.mermaid-wrapper .node circle,
+.mermaid-wrapper .node ellipse,
+.mermaid-stage .node rect,
+.mermaid-stage .node polygon,
+.mermaid-stage .node circle,
+.mermaid-stage .node ellipse {
+  filter: drop-shadow(0 2px 3px rgba(15, 23, 42, 0.08));
+}
 .mermaid-wrapper::after {
-  content: "🔍 点击放大";
+  content: "点击放大";
   position: absolute; top: 8px; right: 12px;
   font-size: 11px; color: var(--text-muted);
-  background: var(--surface); padding: 2px 8px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e2e8f0;
+  padding: 2px 8px;
   border-radius: 4px; opacity: 0;
   transition: opacity var(--transition);
 }
@@ -271,7 +294,7 @@ body {
 /* ===== 全屏 Mermaid 查看器 ===== */
 .overlay {
   position: fixed; inset: 0; z-index: 2000;
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(15, 23, 42, 0.9);
   display: flex; flex-direction: column;
 }
 .overlay-toolbar {
@@ -290,11 +313,20 @@ body {
 
 .mermaid-stage {
   flex: 1; overflow: hidden; position: relative;
-  display: flex; align-items: center; justify-content: center;
+  background:
+    radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.18) 1px, transparent 0) 0 0 / 24px 24px,
+    #f8fafc;
   cursor: grab;
 }
 .mermaid-stage:active { cursor: grabbing; }
-.mermaid-stage svg { transform-origin: 0 0; }
+.mermaid-stage svg {
+  position: absolute;
+  left: 0; top: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  transform-origin: 0 0;
+}
 
 .zoom-indicator {
   position: absolute; bottom: 16px; right: 16px;
@@ -303,10 +335,22 @@ body {
   font-size: 12px; pointer-events: none;
 }
 
+/* ===== 内容区缩放指示器 ===== */
+.content-zoom-indicator {
+  position: fixed; bottom: 24px; right: 24px;
+  background: rgba(0,0,0,.65); color: #fff;
+  padding: 4px 12px; border-radius: 4px;
+  font-size: 13px; font-weight: 600;
+  pointer-events: none; z-index: 500;
+  opacity: 0; transition: opacity 0.3s;
+}
+.content-zoom-indicator.visible { opacity: 1; }
+
 /* ===== 响应式 ===== */
 @media (max-width: 768px) {
   #main-container { flex-direction: column; }
   #left-panel { width: 100%; max-height: 200px; }
   .resizer { display: none; }
   .content-area.md-content { padding: 20px 16px; }
+  .mermaid-wrapper { padding: 14px 12px 18px; }
 }
