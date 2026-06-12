@@ -1,5 +1,5 @@
 /* ================================================================
- * md-viewer.js — 混合策略：$$ 预处理 + $ DOM 后处理
+ * md-viewer.js — 混合策略：$$ 逐行预处理 + $ DOM 后处理
  * ================================================================ */
 
 class MDViewer {
@@ -42,52 +42,45 @@ class MDViewer {
     this.currentMdPath = path;
     let rawMd = file.content;
 
-    // ── 1. 保护代码块 ──
+    // 1. protect code blocks
     const codeBlocks = [];
     rawMd = rawMd.replace(/(```[\s\S]*?```)/g, (block) => {
       codeBlocks.push(block);
-      return `\x00C${codeBlocks.length - 1}\x00`;
+      return '\x00C' + (codeBlocks.length - 1) + '\x00';
     });
 
-    // ── 2. 提取 mermaid ──
+    // 2. extract mermaid
     const mermaidBlocks = [];
     const mermaidRe = /```mermaid\s*\n([\s\S]*?)```/g;
     rawMd = rawMd.replace(mermaidRe, (_, code) => {
       const id = 'mermaid-' + (++this.mermaidIdCounter);
       mermaidBlocks.push({ id, code: code.trim() });
-      return `<div class="mermaid-wrapper"><div class="mermaid-target" id="${id}">⏳ 渲染中...</div></div>`;
+      return '<div class="mermaid-wrapper"><div class="mermaid-target" id="' + id + '">⏳ 渲染中...</div></div>';
     });
 
-    // ── 3. 预处理 $$...$$（跨行公式，marked 前替换） ──
+    // 3. $$$$ display math: line-by-line parser
     if (typeof katex !== 'undefined') {
-      rawMd = rawMd.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
-        try {
-          return katex.renderToString(formula.trim(), {
-            displayMode: true,
-            throwOnError: false,
-          });
-        } catch (_) { return `$$${formula}$$`; }
-      });
+      rawMd = this._processDisplayMath(rawMd);
     }
 
-    // ── 4. 还原代码块 ──
+    // 4. restore code blocks
     rawMd = rawMd.replace(/\x00C(\d+)\x00/g, (_, i) => codeBlocks[+i]);
 
-    // ── 5. marked 解析 ──
+    // 5. marked parse
     let html;
     try {
       html = marked.parse(rawMd);
     } catch (e) {
-      html = `<div class="mermaid-error">Markdown 解析失败: ${this._esc(e.message)}</div>`;
+      html = '<div class="mermaid-error">Markdown parse error: ' + this._esc(e.message) + '</div>';
     }
     container.innerHTML = html;
 
-    // ── 6. DOM 后处理 $...$（行内公式，表格友好） ──
+    // 6. DOM inline $...$
     if (typeof katex !== 'undefined') {
       this._renderInlineMath(container);
     }
 
-    // ── 7. 代码高亮 ──
+    // 7. code highlight
     if (typeof hljs !== 'undefined') {
       container.querySelectorAll('pre code[class*="language-"]').forEach(codeEl => {
         if (codeEl.className.includes('language-mermaid')) return;
@@ -95,7 +88,7 @@ class MDViewer {
       });
     }
 
-    // ── 8. 渲染 mermaid ──
+    // 8. render mermaid
     if (typeof mermaid !== 'undefined') {
       for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
@@ -106,18 +99,18 @@ class MDViewer {
           this._prepareMermaidSvg(target.querySelector('svg'));
           target.parentElement.style.cursor = 'pointer';
         } catch (err) {
-          target.innerHTML = `<div class="mermaid-error">⚠️ Mermaid: ${this._esc(err.message)}</div>`;
+          target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid: ' + this._esc(err.message) + '</div>';
           target.parentElement.style.cursor = 'default';
         }
       }
     } else {
       for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
-        if (target) target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid 库未加载，请检查网络</div>';
+        if (target) target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid library not loaded</div>';
       }
     }
 
-    // ── 9. 链接 & 全屏 ──
+    // 9. links & fullscreen
     this._interceptLinks(container, onLinkClick);
 
     container.querySelectorAll('.mermaid-wrapper').forEach(wrapper => {
@@ -132,7 +125,63 @@ class MDViewer {
     });
   }
 
-  /* ── DOM 行内公式 $...$ ── */
+  /* -------- display math $$...$$ line parser -------- */
+
+  _processDisplayMath(md) {
+    const lines = md.split('\n');
+    const out = [];
+    let inBlock = false;
+    let buf = [];
+
+    for (const line of lines) {
+      if (!inBlock) {
+        if (/^\s*\$\$\s*$/.test(line)) {
+          // line is ONLY $$ → start of block
+          inBlock = true;
+          buf = [];
+        } else if (/^\s*\$\$/.test(line) && /\$\$\s*$/.test(line) && line.trim() !== '$$') {
+          // $$$$ on same line with content → single-line display math
+          const formula = line.replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '').trim();
+          out.push(this._renderDisplayFormula(formula));
+        } else if (/^\s*\$\$/.test(line)) {
+          // $$$$ at start, more on this line
+          inBlock = true;
+          buf = [line.replace(/^\s*\$\$/, '')];
+        } else {
+          out.push(line);
+        }
+      } else {
+        if (/\$\$\s*$/.test(line)) {
+          // closing $$
+          const rest = line.replace(/\$\$\s*$/, '');
+          buf.push(rest);
+          const formula = buf.join('\n').trim();
+          out.push(this._renderDisplayFormula(formula));
+          inBlock = false;
+          buf = [];
+        } else {
+          buf.push(line);
+        }
+      }
+    }
+
+    if (inBlock && buf.length > 0) {
+      out.push('$$' + buf.join('\n') + '$$');
+    }
+
+    return out.join('\n');
+  }
+
+  _renderDisplayFormula(formula) {
+    if (!formula || typeof katex === 'undefined') return '$$' + formula + '$$';
+    try {
+      return katex.renderToString(formula, { displayMode: true, throwOnError: false });
+    } catch (_) {
+      return '$$' + formula + '$$';
+    }
+  }
+
+  /* -------- inline math $...$ DOM walker -------- */
 
   _renderInlineMath(root) {
     const SKIP = new Set(['PRE', 'CODE', 'SCRIPT', 'STYLE', 'TEXTAREA',
@@ -140,17 +189,19 @@ class MDViewer {
 
     const walk = (node) => {
       if (SKIP.has(node.nodeName)) return;
-      // 跳过已渲染的 KaTeX
       if (node.classList && node.classList.contains('katex')) return;
 
       if (node.nodeType === Node.TEXT_NODE) {
         const text = node.textContent;
-        if (!/(?<!\$)\$(?!\$)/.test(text)) return;  // 没有行内 $
+        // look for single $...$ (not $$)
+        const re = /(?<!\$)(?<!\\)\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)/g;
+        if (!re.test(text)) return;
+        re.lastIndex = 0;
 
         const parent = node.parentNode;
         if (!parent) return;
 
-        const frag = this._replaceInlineMath(text);
+        const frag = this._replaceInlineMath(text, re);
         if (frag) {
           parent.insertBefore(frag, node);
           parent.removeChild(node);
@@ -166,55 +217,44 @@ class MDViewer {
     walk(root);
   }
 
-  _replaceInlineMath(text) {
+  _replaceInlineMath(text, re) {
     const parts = [];
-    let remaining = text;
+    let lastIdx = 0;
+    let match;
 
-    while (remaining.length > 0) {
-      const idx = remaining.search(/(?<!\$)\$(?!\$)/);
-      if (idx === -1) {
-        parts.push({ type: 'text', content: remaining });
-        break;
+    re.lastIndex = 0;
+    while ((match = re.exec(text)) !== null) {
+      if (match.index > lastIdx) {
+        parts.push({ type: 'text', content: text.slice(lastIdx, match.index) });
       }
-
-      if (idx > 0) parts.push({ type: 'text', content: remaining.slice(0, idx) });
-      remaining = remaining.slice(idx + 1);
-
-      const closeIdx = remaining.search(/(?<!\$)\$(?!\$)/);
-      if (closeIdx !== -1) {
-        const formula = remaining.slice(0, closeIdx).trim();
-        parts.push({ type: 'math', content: formula });
-        remaining = remaining.slice(closeIdx + 1);
-      } else {
-        parts.push({ type: 'text', content: '$' + remaining });
-        remaining = '';
-      }
+      parts.push({ type: 'math', content: match[1].trim() });
+      lastIdx = re.lastIndex;
+    }
+    if (lastIdx < text.length) {
+      parts.push({ type: 'text', content: text.slice(lastIdx) });
     }
 
-    if (parts.length === 1 && parts[0].type === 'text') return null;
+    if (parts.length === 0 || (parts.length === 1 && parts[0].type === 'text')) return null;
 
     const frag = document.createDocumentFragment();
-    for (const part of parts) {
-      if (part.type === 'text') {
-        frag.appendChild(document.createTextNode(part.content));
+    for (const p of parts) {
+      if (p.type === 'text') {
+        frag.appendChild(document.createTextNode(p.content));
       } else {
         try {
-          const html = katex.renderToString(part.content, {
-            displayMode: false,
-            throwOnError: false,
-          });
+          const html = katex.renderToString(p.content, { displayMode: false, throwOnError: false });
           const span = document.createElement('span');
           span.innerHTML = html;
           while (span.firstChild) frag.appendChild(span.firstChild);
         } catch (_) {
-          frag.appendChild(document.createTextNode('$' + part.content + '$'));
+          frag.appendChild(document.createTextNode('$' + p.content + '$'));
         }
       }
     }
     return frag;
   }
 
-  /* ── 内部 ── */
+  /* -------- helpers -------- */
 
   _interceptLinks(container, onLinkClick) {
     container.querySelectorAll('a[href]').forEach(link => {
@@ -234,11 +274,11 @@ class MDViewer {
     svg.classList.add('mermaid-svg');
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svg.setAttribute('role', 'img');
-    const viewBox = svg.viewBox?.baseVal;
+    const viewBox = svg.viewBox && svg.viewBox.baseVal;
     if (viewBox && viewBox.width && viewBox.height) {
       svg.dataset.diagramWidth = String(viewBox.width);
       svg.dataset.diagramHeight = String(viewBox.height);
-      svg.style.setProperty('--mermaid-natural-width', `${viewBox.width}px`);
+      svg.style.setProperty('--mermaid-natural-width', viewBox.width + 'px');
     }
     svg.removeAttribute('height');
   }
