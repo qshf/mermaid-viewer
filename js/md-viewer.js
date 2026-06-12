@@ -1,5 +1,5 @@
 /* ================================================================
- * md-viewer.js — 混合策略：$$ 逐行预处理 + $ DOM 后处理
+ * md-viewer.js — 全部数学公式预处理 + 代码高亮 + Mermaid
  * ================================================================ */
 
 class MDViewer {
@@ -36,37 +36,38 @@ class MDViewer {
   async render(path, container, onLinkClick) {
     const file = this.fm.getFile(path);
     if (!file) {
-      container.innerHTML = '<div class="placeholder">❌ 文件不存在</div>';
+      container.innerHTML = '<div class="placeholder">\u274c 文件不存在</div>';
       return;
     }
     this.currentMdPath = path;
     let rawMd = file.content;
 
-    // 1. protect code blocks
+    // ---- 1. protect code blocks ----
     const codeBlocks = [];
     rawMd = rawMd.replace(/(```[\s\S]*?```)/g, (block) => {
       codeBlocks.push(block);
       return '\x00C' + (codeBlocks.length - 1) + '\x00';
     });
 
-    // 2. extract mermaid
+    // ---- 2. extract mermaid ----
     const mermaidBlocks = [];
     const mermaidRe = /```mermaid\s*\n([\s\S]*?)```/g;
     rawMd = rawMd.replace(mermaidRe, (_, code) => {
       const id = 'mermaid-' + (++this.mermaidIdCounter);
       mermaidBlocks.push({ id, code: code.trim() });
-      return '<div class="mermaid-wrapper"><div class="mermaid-target" id="' + id + '">⏳ 渲染中...</div></div>';
+      return '<div class="mermaid-wrapper"><div class="mermaid-target" id="' + id + '">\u23f3 渲染中...</div></div>';
     });
 
-    // 3. $$$$ display math: line-by-line parser
+    // ---- 3. LaTeX: $$...$$ display then $...$ inline ----
     if (typeof katex !== 'undefined') {
       rawMd = this._processDisplayMath(rawMd);
+      rawMd = this._processInlineMath(rawMd);
     }
 
-    // 4. restore code blocks
+    // ---- 4. restore code blocks ----
     rawMd = rawMd.replace(/\x00C(\d+)\x00/g, (_, i) => codeBlocks[+i]);
 
-    // 5. marked parse
+    // ---- 5. marked parse ----
     let html;
     try {
       html = marked.parse(rawMd);
@@ -75,12 +76,7 @@ class MDViewer {
     }
     container.innerHTML = html;
 
-    // 6. DOM inline $...$
-    if (typeof katex !== 'undefined') {
-      this._renderInlineMath(container);
-    }
-
-    // 7. code highlight
+    // ---- 6. code highlight ----
     if (typeof hljs !== 'undefined') {
       container.querySelectorAll('pre code[class*="language-"]').forEach(codeEl => {
         if (codeEl.className.includes('language-mermaid')) return;
@@ -88,7 +84,7 @@ class MDViewer {
       });
     }
 
-    // 8. render mermaid
+    // ---- 7. render mermaid ----
     if (typeof mermaid !== 'undefined') {
       for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
@@ -99,18 +95,18 @@ class MDViewer {
           this._prepareMermaidSvg(target.querySelector('svg'));
           target.parentElement.style.cursor = 'pointer';
         } catch (err) {
-          target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid: ' + this._esc(err.message) + '</div>';
+          target.innerHTML = '<div class="mermaid-error">\u26a0\ufe0f Mermaid: ' + this._esc(err.message) + '</div>';
           target.parentElement.style.cursor = 'default';
         }
       }
     } else {
       for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
-        if (target) target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid library not loaded</div>';
+        if (target) target.innerHTML = '<div class="mermaid-error">\u26a0\ufe0f Mermaid library not loaded</div>';
       }
     }
 
-    // 9. links & fullscreen
+    // ---- 8. links & fullscreen ----
     this._interceptLinks(container, onLinkClick);
 
     container.querySelectorAll('.mermaid-wrapper').forEach(wrapper => {
@@ -125,136 +121,68 @@ class MDViewer {
     });
   }
 
-  /* -------- display math $$...$$ line parser -------- */
+  /* ======== $$ display math: line-by-line parser ======== */
 
   _processDisplayMath(md) {
     const lines = md.split('\n');
     const out = [];
-    let inBlock = false;
-    let buf = [];
+    let inBlock = false, buf = [];
 
     for (const line of lines) {
       if (!inBlock) {
+        // lone $$ line → start block
         if (/^\s*\$\$\s*$/.test(line)) {
-          // line is ONLY $$ → start of block
-          inBlock = true;
-          buf = [];
-        } else if (/^\s*\$\$/.test(line) && /\$\$\s*$/.test(line) && line.trim() !== '$$') {
-          // $$$$ on same line with content → single-line display math
-          const formula = line.replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '').trim();
-          out.push(this._renderDisplayFormula(formula));
-        } else if (/^\s*\$\$/.test(line)) {
-          // $$$$ at start, more on this line
+          inBlock = true; buf = [];
+        }
+        // $$...$$ on same line
+        else if (/^\s*\$\$/.test(line) && /\$\$\s*$/.test(line) && line.trim() !== '$$') {
+          const f = line.replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '').trim();
+          out.push(this._katexRender(f, true));
+        }
+        // $$ at start, content follows
+        else if (/^\s*\$\$/.test(line)) {
           inBlock = true;
           buf = [line.replace(/^\s*\$\$/, '')];
-        } else {
-          out.push(line);
         }
+        else { out.push(line); }
       } else {
+        // closing $$
         if (/\$\$\s*$/.test(line)) {
-          // closing $$
-          const rest = line.replace(/\$\$\s*$/, '');
-          buf.push(rest);
-          const formula = buf.join('\n').trim();
-          out.push(this._renderDisplayFormula(formula));
-          inBlock = false;
-          buf = [];
-        } else {
-          buf.push(line);
-        }
+          buf.push(line.replace(/\$\$\s*$/, ''));
+          out.push(this._katexRender(buf.join('\n').trim(), true));
+          inBlock = false; buf = [];
+        } else { buf.push(line); }
       }
     }
-
-    if (inBlock && buf.length > 0) {
-      out.push('$$' + buf.join('\n') + '$$');
-    }
-
+    if (inBlock && buf.length) out.push('$$' + buf.join('\n') + '$$');
     return out.join('\n');
   }
 
-  _renderDisplayFormula(formula) {
-    if (!formula || typeof katex === 'undefined') return '$$' + formula + '$$';
+  /* ======== $ inline math: single-line regex ======== */
+
+  _processInlineMath(md) {
+    // Match $...$ where:
+    // - $ is not escaped with backslash
+    // - $ is not adjacent to another $
+    // - content is single-line, non-empty
+    const re = /(?<!\\)(?<!\$)\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)/g;
+    return md.replace(re, (match, formula) => {
+      const f = formula.trim();
+      if (!f) return match;
+      return this._katexRender(f, false);
+    });
+  }
+
+  _katexRender(formula, displayMode) {
+    if (!formula) return displayMode ? '$$$$' : '$$';
     try {
-      return katex.renderToString(formula, { displayMode: true, throwOnError: false });
+      return katex.renderToString(formula, { displayMode, throwOnError: false });
     } catch (_) {
-      return '$$' + formula + '$$';
+      return displayMode ? '$$' + formula + '$$' : '$' + formula + '$';
     }
   }
 
-  /* -------- inline math $...$ DOM walker -------- */
-
-  _renderInlineMath(root) {
-    const SKIP = new Set(['PRE', 'CODE', 'SCRIPT', 'STYLE', 'TEXTAREA',
-                          'MATH', 'SEMANTICS', 'ANNOTATION']);
-
-    const walk = (node) => {
-      if (SKIP.has(node.nodeName)) return;
-      if (node.classList && node.classList.contains('katex')) return;
-
-      if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.textContent;
-        // look for single $...$ (not $$)
-        const re = /(?<!\$)(?<!\\)\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)/g;
-        if (!re.test(text)) return;
-        re.lastIndex = 0;
-
-        const parent = node.parentNode;
-        if (!parent) return;
-
-        const frag = this._replaceInlineMath(text, re);
-        if (frag) {
-          parent.insertBefore(frag, node);
-          parent.removeChild(node);
-        }
-        return;
-      }
-
-      for (let i = 0; i < node.childNodes.length; i++) {
-        walk(node.childNodes[i]);
-      }
-    };
-
-    walk(root);
-  }
-
-  _replaceInlineMath(text, re) {
-    const parts = [];
-    let lastIdx = 0;
-    let match;
-
-    re.lastIndex = 0;
-    while ((match = re.exec(text)) !== null) {
-      if (match.index > lastIdx) {
-        parts.push({ type: 'text', content: text.slice(lastIdx, match.index) });
-      }
-      parts.push({ type: 'math', content: match[1].trim() });
-      lastIdx = re.lastIndex;
-    }
-    if (lastIdx < text.length) {
-      parts.push({ type: 'text', content: text.slice(lastIdx) });
-    }
-
-    if (parts.length === 0 || (parts.length === 1 && parts[0].type === 'text')) return null;
-
-    const frag = document.createDocumentFragment();
-    for (const p of parts) {
-      if (p.type === 'text') {
-        frag.appendChild(document.createTextNode(p.content));
-      } else {
-        try {
-          const html = katex.renderToString(p.content, { displayMode: false, throwOnError: false });
-          const span = document.createElement('span');
-          span.innerHTML = html;
-          while (span.firstChild) frag.appendChild(span.firstChild);
-        } catch (_) {
-          frag.appendChild(document.createTextNode('$' + p.content + '$'));
-        }
-      }
-    }
-    return frag;
-  }
-
-  /* -------- helpers -------- */
+  /* ======== helpers ======== */
 
   _interceptLinks(container, onLinkClick) {
     container.querySelectorAll('a[href]').forEach(link => {
@@ -274,11 +202,11 @@ class MDViewer {
     svg.classList.add('mermaid-svg');
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svg.setAttribute('role', 'img');
-    const viewBox = svg.viewBox && svg.viewBox.baseVal;
-    if (viewBox && viewBox.width && viewBox.height) {
-      svg.dataset.diagramWidth = String(viewBox.width);
-      svg.dataset.diagramHeight = String(viewBox.height);
-      svg.style.setProperty('--mermaid-natural-width', viewBox.width + 'px');
+    const vb = svg.viewBox && svg.viewBox.baseVal;
+    if (vb && vb.width && vb.height) {
+      svg.dataset.diagramWidth = String(vb.width);
+      svg.dataset.diagramHeight = String(vb.height);
+      svg.style.setProperty('--mermaid-natural-width', vb.width + 'px');
     }
     svg.removeAttribute('height');
   }
