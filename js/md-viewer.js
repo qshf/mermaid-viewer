@@ -72,14 +72,25 @@ class MDViewer {
     // 3. 代码块语法高亮（VS Code 风格）
     if (typeof hljs !== 'undefined') {
       container.querySelectorAll('pre code[class*="language-"]').forEach(codeEl => {
-        // 跳过 mermaid（已替换为 wrapper）
         if (codeEl.className.includes('language-mermaid')) return;
         try {
           hljs.highlightElement(codeEl);
-          // 给父级 pre 加上 hljs 主题 class
           codeEl.parentElement.classList.add('hljs');
         } catch (_) {}
       });
+    }
+
+    // 3.5 LaTeX 数学公式渲染
+    if (typeof renderMathInElement !== 'undefined') {
+      try {
+        renderMathInElement(container, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$',   right: '$',   display: false },
+          ],
+          throwOnError: false,
+        });
+      } catch (_) {}
     }
 
     // 4. 渲染 mermaid 图
