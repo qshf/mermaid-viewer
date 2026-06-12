@@ -1,5 +1,5 @@
 /* ================================================================
- * md-viewer.js — Markdown 解析 + 代码高亮 + Mermaid 渲染 + 链接拦截
+ * md-viewer.js — Markdown 解析 + LaTeX + 代码高亮 + Mermaid
  * ================================================================ */
 
 class MDViewer {
@@ -49,27 +49,54 @@ class MDViewer {
       return;
     }
     this.currentMdPath = path;
-    const rawMd = file.content;
+    let rawMd = file.content;
 
-    // 1. 替换 mermaid 块为占位 HTML
-    const blocks = [];
+    // ── 1. 提取 mermaid 块 ──
+    const mermaidBlocks = [];
     const mermaidRe = /```mermaid\s*\n([\s\S]*?)```/g;
-    const processedMd = rawMd.replace(mermaidRe, (_, code) => {
+    rawMd = rawMd.replace(mermaidRe, (_, code) => {
       const id = 'mermaid-' + (++this.mermaidIdCounter);
-      blocks.push({ id, code: code.trim() });
+      mermaidBlocks.push({ id, code: code.trim() });
       return `<div class="mermaid-wrapper"><div class="mermaid-target" id="${id}">⏳ 渲染中...</div></div>`;
     });
 
-    // 2. marked 解析
+    // ── 2. LaTeX 数学公式 → 预处理渲染为 HTML ──
+    if (typeof katex !== 'undefined') {
+      // 2a. 块级公式 $$...$$
+      rawMd = rawMd.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
+        try {
+          return katex.renderToString(formula.trim(), {
+            displayMode: true,
+            throwOnError: false,
+          });
+        } catch (_) {
+          return `$$${formula}$$`;
+        }
+      });
+
+      // 2b. 行内公式 $...$（不跨行，不匹配 $$）
+      rawMd = rawMd.replace(/(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g, (_, formula) => {
+        try {
+          return katex.renderToString(formula.trim(), {
+            displayMode: false,
+            throwOnError: false,
+          });
+        } catch (_) {
+          return `$${formula}$`;
+        }
+      });
+    }
+
+    // ── 3. marked 解析 ──
     let html;
     try {
-      html = marked.parse(processedMd);
+      html = marked.parse(rawMd);
     } catch (e) {
       html = `<div class="mermaid-error">Markdown 解析失败: ${this._esc(e.message)}</div>`;
     }
     container.innerHTML = html;
 
-    // 3. 代码块语法高亮（VS Code 风格）
+    // ── 4. 代码块语法高亮 ──
     if (typeof hljs !== 'undefined') {
       container.querySelectorAll('pre code[class*="language-"]').forEach(codeEl => {
         if (codeEl.className.includes('language-mermaid')) return;
@@ -80,22 +107,9 @@ class MDViewer {
       });
     }
 
-    // 3.5 LaTeX 数学公式渲染
-    if (typeof renderMathInElement !== 'undefined') {
-      try {
-        renderMathInElement(container, {
-          delimiters: [
-            { left: '$$', right: '$$', display: true },
-            { left: '$',   right: '$',   display: false },
-          ],
-          throwOnError: false,
-        });
-      } catch (_) {}
-    }
-
-    // 4. 渲染 mermaid 图
+    // ── 5. 渲染 mermaid ──
     if (typeof mermaid !== 'undefined') {
-      for (const block of blocks) {
+      for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
         if (!target) continue;
         try {
@@ -109,7 +123,7 @@ class MDViewer {
         }
       }
     } else {
-      for (const block of blocks) {
+      for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
         if (target) {
           target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid 库未加载，请检查网络</div>';
@@ -117,10 +131,10 @@ class MDViewer {
       }
     }
 
-    // 5. 拦截链接
+    // ── 6. 拦截链接 ──
     this._interceptLinks(container, onLinkClick);
 
-    // 6. mermaid 点击 → 全屏
+    // ── 7. mermaid 点击 → 全屏 ──
     container.querySelectorAll('.mermaid-wrapper').forEach(wrapper => {
       const svg = wrapper.querySelector('svg');
       if (!svg) return;
