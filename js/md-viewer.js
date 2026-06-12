@@ -17,26 +17,17 @@ class MDViewer {
         theme: 'base',
         securityLevel: 'loose',
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
-        flowchart: {
-          curve: 'basis',
-          htmlLabels: true,
-          useMaxWidth: true,
-        },
+        flowchart: { curve: 'basis', htmlLabels: true, useMaxWidth: true },
         themeVariables: {
           fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
           fontSize: '16px',
-          primaryColor: '#f4f7ff',
-          primaryTextColor: '#1e293b',
-          primaryBorderColor: '#7c8cf8',
-          lineColor: '#475569',
-          secondaryColor: '#fff7ed',
-          secondaryTextColor: '#1e293b',
+          primaryColor: '#f4f7ff',       primaryTextColor: '#1e293b',
+          primaryBorderColor: '#7c8cf8', lineColor: '#475569',
+          secondaryColor: '#fff7ed',     secondaryTextColor: '#1e293b',
           secondaryBorderColor: '#fb923c',
-          tertiaryColor: '#ecfdf5',
-          tertiaryBorderColor: '#10b981',
+          tertiaryColor: '#ecfdf5',      tertiaryBorderColor: '#10b981',
           edgeLabelBackground: '#ffffff',
-          clusterBkg: '#f8fafc',
-          clusterBorder: '#cbd5e1',
+          clusterBkg: '#f8fafc',         clusterBorder: '#cbd5e1',
         },
       });
     }
@@ -51,7 +42,14 @@ class MDViewer {
     this.currentMdPath = path;
     let rawMd = file.content;
 
-    // ── 1. 提取 mermaid 块 ──
+    // ── 1. 拆分代码块，只在非代码区域处理数学公式 ──
+    const codeBlocks = [];
+    rawMd = rawMd.replace(/(```[\s\S]*?```)/g, (block) => {
+      codeBlocks.push(block);
+      return `\x00CODE${codeBlocks.length - 1}\x00`;
+    });
+
+    // ── 2. 提取 mermaid（仍在代码块内的 ```mermaid 不受影响） ──
     const mermaidBlocks = [];
     const mermaidRe = /```mermaid\s*\n([\s\S]*?)```/g;
     rawMd = rawMd.replace(mermaidRe, (_, code) => {
@@ -60,34 +58,15 @@ class MDViewer {
       return `<div class="mermaid-wrapper"><div class="mermaid-target" id="${id}">⏳ 渲染中...</div></div>`;
     });
 
-    // ── 2. LaTeX 数学公式 → 预处理渲染为 HTML ──
+    // ── 3. LaTeX 预处理（只在非代码区域） ──
     if (typeof katex !== 'undefined') {
-      // 2a. 块级公式 $$...$$
-      rawMd = rawMd.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
-        try {
-          return katex.renderToString(formula.trim(), {
-            displayMode: true,
-            throwOnError: false,
-          });
-        } catch (_) {
-          return `$$${formula}$$`;
-        }
-      });
-
-      // 2b. 行内公式 $...$（不跨行，不匹配 $$）
-      rawMd = rawMd.replace(/(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g, (_, formula) => {
-        try {
-          return katex.renderToString(formula.trim(), {
-            displayMode: false,
-            throwOnError: false,
-          });
-        } catch (_) {
-          return `$${formula}$`;
-        }
-      });
+      rawMd = this._renderMath(rawMd);
     }
 
-    // ── 3. marked 解析 ──
+    // ── 4. 还原代码块 ──
+    rawMd = rawMd.replace(/\x00CODE(\d+)\x00/g, (_, i) => codeBlocks[+i]);
+
+    // ── 5. marked 解析 ──
     let html;
     try {
       html = marked.parse(rawMd);
@@ -96,18 +75,15 @@ class MDViewer {
     }
     container.innerHTML = html;
 
-    // ── 4. 代码块语法高亮 ──
+    // ── 6. 代码块高亮 ──
     if (typeof hljs !== 'undefined') {
       container.querySelectorAll('pre code[class*="language-"]').forEach(codeEl => {
         if (codeEl.className.includes('language-mermaid')) return;
-        try {
-          hljs.highlightElement(codeEl);
-          codeEl.parentElement.classList.add('hljs');
-        } catch (_) {}
+        try { hljs.highlightElement(codeEl); codeEl.parentElement.classList.add('hljs'); } catch (_) {}
       });
     }
 
-    // ── 5. 渲染 mermaid ──
+    // ── 7. 渲染 mermaid ──
     if (typeof mermaid !== 'undefined') {
       for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
@@ -125,30 +101,50 @@ class MDViewer {
     } else {
       for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
-        if (target) {
-          target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid 库未加载，请检查网络</div>';
-        }
+        if (target) target.innerHTML = '<div class="mermaid-error">⚠️ Mermaid 库未加载，请检查网络</div>';
       }
     }
 
-    // ── 6. 拦截链接 ──
+    // ── 8. 链接 & 全屏 ──
     this._interceptLinks(container, onLinkClick);
 
-    // ── 7. mermaid 点击 → 全屏 ──
     container.querySelectorAll('.mermaid-wrapper').forEach(wrapper => {
       const svg = wrapper.querySelector('svg');
       if (!svg) return;
       wrapper.addEventListener('click', (e) => {
         e.stopPropagation();
         wrapper.dispatchEvent(new CustomEvent('mermaid-fullscreen', {
-          bubbles: true,
-          detail: { svgElement: svg.cloneNode(true) }
+          bubbles: true, detail: { svgElement: svg.cloneNode(true) }
         }));
       });
     });
   }
 
-  /* ---------- 内部 ---------- */
+  /* ── 数学公式渲染（用于非代码区域） ── */
+
+  _renderMath(text) {
+    // 块级 $$...$$
+    text = text.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
+      try {
+        return katex.renderToString(formula.trim(), { displayMode: true, throwOnError: false });
+      } catch (_) {
+        return `$$${formula}$$`;
+      }
+    });
+
+    // 行内 $...$（不跨行，不匹配 $$）
+    text = text.replace(/(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g, (_, formula) => {
+      try {
+        return katex.renderToString(formula.trim(), { displayMode: false, throwOnError: false });
+      } catch (_) {
+        return `$${formula}$`;
+      }
+    });
+
+    return text;
+  }
+
+  /* ── 内部 ── */
 
   _interceptLinks(container, onLinkClick) {
     container.querySelectorAll('a[href]').forEach(link => {
@@ -168,7 +164,6 @@ class MDViewer {
     svg.classList.add('mermaid-svg');
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svg.setAttribute('role', 'img');
-
     const viewBox = svg.viewBox?.baseVal;
     if (viewBox && viewBox.width && viewBox.height) {
       svg.dataset.diagramWidth = String(viewBox.width);
