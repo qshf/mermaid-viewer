@@ -1,5 +1,5 @@
 /* ================================================================
- * md-viewer.js — Markdown 解析 + LaTeX + 代码高亮 + Mermaid
+ * md-viewer.js — Markdown + LaTeX (DOM 后处理) + 代码高亮 + Mermaid
  * ================================================================ */
 
 class MDViewer {
@@ -42,14 +42,7 @@ class MDViewer {
     this.currentMdPath = path;
     let rawMd = file.content;
 
-    // ── 1. 拆分代码块，只在非代码区域处理数学公式 ──
-    const codeBlocks = [];
-    rawMd = rawMd.replace(/(```[\s\S]*?```)/g, (block) => {
-      codeBlocks.push(block);
-      return `\x00CODE${codeBlocks.length - 1}\x00`;
-    });
-
-    // ── 2. 提取 mermaid（仍在代码块内的 ```mermaid 不受影响） ──
+    // ── 1. 提取 mermaid 块（在 marked 前替换） ──
     const mermaidBlocks = [];
     const mermaidRe = /```mermaid\s*\n([\s\S]*?)```/g;
     rawMd = rawMd.replace(mermaidRe, (_, code) => {
@@ -58,15 +51,7 @@ class MDViewer {
       return `<div class="mermaid-wrapper"><div class="mermaid-target" id="${id}">⏳ 渲染中...</div></div>`;
     });
 
-    // ── 3. LaTeX 预处理（只在非代码区域） ──
-    if (typeof katex !== 'undefined') {
-      rawMd = this._renderMath(rawMd);
-    }
-
-    // ── 4. 还原代码块 ──
-    rawMd = rawMd.replace(/\x00CODE(\d+)\x00/g, (_, i) => codeBlocks[+i]);
-
-    // ── 5. marked 解析 ──
+    // ── 2. marked 解析（$ 原样保留，表格先正常解析） ──
     let html;
     try {
       html = marked.parse(rawMd);
@@ -75,7 +60,12 @@ class MDViewer {
     }
     container.innerHTML = html;
 
-    // ── 6. 代码块高亮 ──
+    // ── 3. 在 DOM 文本节点中渲染 LaTeX ──
+    if (typeof katex !== 'undefined') {
+      this._renderMathInDom(container);
+    }
+
+    // ── 4. 代码块高亮 ──
     if (typeof hljs !== 'undefined') {
       container.querySelectorAll('pre code[class*="language-"]').forEach(codeEl => {
         if (codeEl.className.includes('language-mermaid')) return;
@@ -83,7 +73,7 @@ class MDViewer {
       });
     }
 
-    // ── 7. 渲染 mermaid ──
+    // ── 5. 渲染 mermaid ──
     if (typeof mermaid !== 'undefined') {
       for (const block of mermaidBlocks) {
         const target = container.querySelector('#' + block.id);
@@ -105,7 +95,7 @@ class MDViewer {
       }
     }
 
-    // ── 8. 链接 & 全屏 ──
+    // ── 6. 链接 & 全屏 ──
     this._interceptLinks(container, onLinkClick);
 
     container.querySelectorAll('.mermaid-wrapper').forEach(wrapper => {
@@ -120,28 +110,123 @@ class MDViewer {
     });
   }
 
-  /* ── 数学公式渲染（用于非代码区域） ── */
+  /* ── DOM 级 LaTeX 渲染 ── */
 
-  _renderMath(text) {
-    // 块级 $$...$$
-    text = text.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
-      try {
-        return katex.renderToString(formula.trim(), { displayMode: true, throwOnError: false });
-      } catch (_) {
-        return `$$${formula}$$`;
+  _renderMathInDom(root) {
+    const SKIP = new Set(['PRE', 'CODE', 'SCRIPT', 'STYLE', 'TEXTAREA',
+                          'KATEX', 'MATH', 'ANNOTATION', 'SEMANTICS']);
+
+    const walk = (node) => {
+      if (SKIP.has(node.nodeName)) return;
+
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.textContent;
+        // 跳过不含 $ 的节点
+        if (text.indexOf('$') === -1) return;
+
+        const parent = node.parentNode;
+        if (!parent) return;
+
+        const frag = this._replaceMathInText(text);
+        if (frag) {
+          parent.insertBefore(frag, node);
+          parent.removeChild(node);
+        }
+        return;
       }
-    });
 
-    // 行内 $...$（不跨行，不匹配 $$）
-    text = text.replace(/(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g, (_, formula) => {
-      try {
-        return katex.renderToString(formula.trim(), { displayMode: false, throwOnError: false });
-      } catch (_) {
-        return `$${formula}$`;
+      // 递归子节点
+      for (let i = 0; i < node.childNodes.length; i++) {
+        walk(node.childNodes[i]);
       }
-    });
+    };
 
-    return text;
+    walk(root);
+  }
+
+  /**
+   * 在纯文本中查找 $$...$$ 和 $...$，替换为 KaTeX HTML
+   * 返回 DocumentFragment 或 null（没有公式）
+   */
+  _replaceMathInText(text) {
+    // 同时检测 $$ 和 $
+    const hasDisplay = /\$\$/.test(text);
+    const hasInline  = /(?<!\$)\$(?!\$)/.test(text);
+
+    if (!hasDisplay && !hasInline) return null;
+
+    // 分割文本：$$...$$ 和其他部分
+    const parts = [];
+    let remaining = text;
+
+    while (remaining.length > 0) {
+      const ddIdx = remaining.indexOf('$$');
+      const sdIdx = remaining.search(/(?<!\$)\$(?!\$)/);
+
+      if (ddIdx !== -1 && (sdIdx === -1 || ddIdx <= sdIdx)) {
+        // 找到 $$，看是否有配对的
+        const closeIdx = remaining.indexOf('$$', ddIdx + 2);
+        if (closeIdx !== -1) {
+          // 前面的普通文本
+          if (ddIdx > 0) parts.push({ type: 'text', content: remaining.slice(0, ddIdx) });
+          // 公式
+          const formula = remaining.slice(ddIdx + 2, closeIdx).trim();
+          parts.push({ type: 'display', content: formula });
+          remaining = remaining.slice(closeIdx + 2);
+        } else {
+          // 未配对的 $$，当作普通文本
+          parts.push({ type: 'text', content: remaining.slice(0, ddIdx + 2) });
+          remaining = remaining.slice(ddIdx + 2);
+        }
+      } else if (sdIdx !== -1) {
+        // 找到单个 $
+        if (sdIdx > 0) parts.push({ type: 'text', content: remaining.slice(0, sdIdx) });
+        remaining = remaining.slice(sdIdx + 1);
+        // 找配对的 $
+        const closeIdx = remaining.search(/(?<!\$)\$(?!\$)/);
+        if (closeIdx !== -1) {
+          const formula = remaining.slice(0, closeIdx).trim();
+          parts.push({ type: 'inline', content: formula });
+          remaining = remaining.slice(closeIdx + 1);
+        } else {
+          // 未配对
+          parts.push({ type: 'text', content: '$' + remaining });
+          remaining = '';
+        }
+      } else {
+        // 没有更多 $
+        parts.push({ type: 'text', content: remaining });
+        remaining = '';
+      }
+    }
+
+    // 如果只有一段文本 → 没有公式
+    if (parts.length === 1 && parts[0].type === 'text') return null;
+
+    // 构建 DocumentFragment
+    const frag = document.createDocumentFragment();
+    for (const part of parts) {
+      if (part.type === 'text') {
+        frag.appendChild(document.createTextNode(part.content));
+      } else {
+        try {
+          const displayMode = part.type === 'display';
+          const html = katex.renderToString(part.content, {
+            displayMode,
+            throwOnError: false,
+          });
+          const span = document.createElement('span');
+          span.innerHTML = html;
+          while (span.firstChild) frag.appendChild(span.firstChild);
+        } catch (_) {
+          // 渲染失败，保留原始文本
+          const wrapper = part.type === 'display' ? `$$${part.content}$$` : `$${part.content}$`;
+          frag.appendChild(document.createTextNode(wrapper));
+        }
+      }
+    }
+
+    return frag;
   }
 
   /* ── 内部 ── */
