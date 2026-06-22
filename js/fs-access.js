@@ -12,6 +12,7 @@ class FsAccess {
     this._watchTimer = null;
     this._watchInterval = 3000;
     this._onChange = null;
+    this._isPolling = false;
   }
 
   get isNative() { return this.mode === 'native'; }
@@ -29,7 +30,7 @@ class FsAccess {
     this.fm.reset();
     this._timestamps = {};
 
-    await this._traverse(handle, '');
+    await this._traverse(handle, '', this.fm.files);
     this.fm._buildTree();
 
     // 记录初始时间戳
@@ -43,28 +44,33 @@ class FsAccess {
   }
 
   /** 递归遍历目录 */
-  async _traverse(dirHandle, prefix) {
+  async _traverse(dirHandle, prefix, targetFiles = this.fm.files) {
     for await (const [name, handle] of dirHandle.entries()) {
       if (this.fm._isIgnored(name)) continue;
 
       const path = prefix + name;
       if (handle.kind === 'file') {
         try {
-          const file = await handle.getFile();
-          const content = await file.text();
-          this.fm.files[path] = {
-            name,
-            content,
-            type: this.fm._getType(name),
-            _handle: handle,
-            _lastModified: file.lastModified,
-          };
-          this._timestamps[path] = file.lastModified;
+          targetFiles[path] = await this._readFileRecord(name, handle);
         } catch (_) {}
       } else if (handle.kind === 'directory') {
-        await this._traverse(handle, path + '/');
+        await this._traverse(handle, path + '/', targetFiles);
       }
     }
+  }
+
+  async _readFileRecord(name, handle) {
+    const file = await handle.getFile();
+    const type = this.fm._getType(name);
+    const record = type === 'image'
+      ? this.fm._makeImageFile(name, file)
+      : { name, content: await file.text(), type };
+
+    return {
+      ...record,
+      _handle: handle,
+      _lastModified: file.lastModified,
+    };
   }
 
   /** 写回磁盘 */
@@ -113,34 +119,70 @@ class FsAccess {
 
   async _poll() {
     if (!this.isNative) return;
-    const changed = [];
+    if (this._isPolling) return;
+    this._isPolling = true;
 
-    for (const [path, file] of Object.entries(this.fm.files)) {
-      if (!file._handle) continue;
-      try {
-        const f = await file._handle.getFile();
-        const prev = this._timestamps[path] || 0;
-        if (f.lastModified > prev) {
-          // 磁盘更新了
-          const content = await f.text();
-          if (content !== file.content) {
-            file.content = content;
-            file._lastModified = f.lastModified;
+    const changed = [];
+    const added = [];
+    const removed = [];
+
+    try {
+      const latestFiles = {};
+      await this._traverse(this.dirHandle, '', latestFiles);
+
+      const previousPaths = new Set(Object.keys(this.fm.files));
+      const latestPaths = new Set(Object.keys(latestFiles));
+
+      for (const path of previousPaths) {
+        if (!latestPaths.has(path)) removed.push(path);
+      }
+
+      for (const [path, nextFile] of Object.entries(latestFiles)) {
+        const currentFile = this.fm.files[path];
+
+        if (!currentFile) {
+          this.fm.files[path] = nextFile;
+          this._timestamps[path] = nextFile._lastModified || 0;
+          added.push(path);
+          continue;
+        }
+
+        const prevModified = this._timestamps[path] || currentFile._lastModified || 0;
+        if ((nextFile._lastModified || 0) > prevModified) {
+          if (currentFile.type === 'image' || nextFile.type === 'image') {
+            if (currentFile.type === 'image') this.fm._releaseFileResource(currentFile);
+            this.fm.files[path] = nextFile;
+            changed.push(path);
+          } else if (nextFile.content !== currentFile.content) {
+            currentFile.content = nextFile.content;
+            currentFile.type = nextFile.type;
+            currentFile._handle = nextFile._handle;
+            currentFile._lastModified = nextFile._lastModified;
             changed.push(path);
           }
-          this._timestamps[path] = f.lastModified;
+          this._timestamps[path] = nextFile._lastModified || 0;
+        } else {
+          if (nextFile.type === 'image') this.fm._releaseFileResource(nextFile);
+          currentFile._handle = nextFile._handle;
+          currentFile._lastModified = nextFile._lastModified;
         }
-      } catch (_) {
-        // 文件可能被删除或无权限
       }
-    }
 
-    // 检查是否有新文件
-    // （简化：只检测原有文件变更，不检测新增/删除）
-    // TODO: 完整的目录 diff
+      for (const path of removed) {
+        this.fm._releaseFileResource(this.fm.files[path]);
+        delete this.fm.files[path];
+        delete this._timestamps[path];
+      }
 
-    if (changed.length > 0 && this._onChange) {
-      this._onChange(changed);
+      if (added.length > 0 || removed.length > 0) {
+        this.fm._buildTree();
+      }
+
+      if ((added.length > 0 || removed.length > 0 || changed.length > 0) && this._onChange) {
+        this._onChange({ added, removed, changed, paths: [...added, ...removed, ...changed] });
+      }
+    } finally {
+      this._isPolling = false;
     }
   }
 }

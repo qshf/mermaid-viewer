@@ -11,6 +11,10 @@
   const fileTree       = document.getElementById('file-tree');
   const contentArea    = document.getElementById('content-area');
   const editorArea     = document.getElementById('editor-area');
+  const leftPanel      = document.getElementById('left-panel');
+  const leftResizer    = document.getElementById('resizer-left');
+  const rightPanel     = document.getElementById('right-panel');
+  const outlineTree    = document.getElementById('outline-tree');
   const backBar        = document.getElementById('back-bar');
   const btnBack        = document.getElementById('btn-back');
   const backContext    = document.getElementById('back-context');
@@ -21,12 +25,18 @@
   const btnReupload    = document.getElementById('btn-reupload');
   const btnOpenNative  = document.getElementById('btn-open-native');
   const btnEditToggle  = document.getElementById('btn-edit-toggle');
+  const btnFileToggle  = document.getElementById('btn-file-toggle');
+  const btnFileClose   = document.getElementById('btn-file-close');
+  const btnOutlineToggle = document.getElementById('btn-outline-toggle');
+  const btnOutlineClose  = document.getElementById('btn-outline-close');
 
   // ---- 模块 ----
   const fm  = new FileManager();
   const fsa = new FsAccess(fm);
   const mdv = new MDViewer(fm);
   const cv  = new CodeViewer(fm);
+  const hv  = new HTMLViewer(fm);
+  const symbolIndex = new SymbolIndex(fm);
   const ui  = new UI();
 
   // ---- 状态 ----
@@ -36,6 +46,13 @@
   let isEditing       = false;
   let editFilePath    = null;
   let isDirty         = false;
+  let isFileTreeHidden = false;
+  let isOutlineHidden = false;
+  let outlineScrollHandler = null;
+  let navBackStack = [];
+  let navForwardStack = [];
+
+  cv.onSymbolClick = handleCodeSymbolClick;
 
   // ---- 模式切换 ----
   function setMdMode() {
@@ -44,6 +61,7 @@
     editorArea.classList.add('hidden');
     contentArea.classList.remove('hidden');
     currentViewMode = 'md';
+    updateOutlineVisibility();
   }
 
   function setCodeMode(contextLabel) {
@@ -55,11 +73,141 @@
     editorArea.classList.add('hidden');
     contentArea.classList.remove('hidden');
     currentViewMode = 'code';
+    clearOutline();
+    updateOutlineVisibility();
+  }
+
+  function setHtmlMode(contextLabel) {
+    contentArea.className = 'content-area html-content';
+    if (contextLabel) {
+      backBar.classList.remove('hidden');
+      backContext.textContent = contextLabel;
+    } else {
+      backBar.classList.add('hidden');
+    }
+    editorArea.classList.add('hidden');
+    contentArea.classList.remove('hidden');
+    currentViewMode = 'html';
+    clearOutline();
+    updateOutlineVisibility();
   }
 
   function setDirty(dirty) {
     isDirty = dirty;
     dirtyIndicator.classList.toggle('hidden', !dirty);
+  }
+
+  function resetNavigationHistory() {
+    navBackStack = [];
+    navForwardStack = [];
+  }
+
+  function getCurrentLocation(anchorOverride = null) {
+    if (!currentViewPath || !currentViewMode) return null;
+    return {
+      path: currentViewPath,
+      mode: currentViewMode,
+      mdPath: currentMdPath,
+      anchor: anchorOverride || getCurrentCodeAnchor(),
+      scrollTop: contentArea.scrollTop || 0,
+    };
+  }
+
+  function getCurrentCodeAnchor() {
+    if (currentViewMode !== 'code' || !currentViewPath) return null;
+    const rows = Array.from(contentArea.querySelectorAll('tr[data-line]'));
+    if (rows.length === 0) return null;
+
+    const containerRect = contentArea.getBoundingClientRect();
+    const firstVisible = rows.find(row => row.getBoundingClientRect().bottom >= containerRect.top);
+    return firstVisible ? 'L' + firstVisible.dataset.line : null;
+  }
+
+  function pushCurrentLocation(anchorOverride = null) {
+    const location = getCurrentLocation(anchorOverride);
+    if (!location) return;
+
+    const last = navBackStack[navBackStack.length - 1];
+    if (isSameLocation(last, location)) return;
+
+    navBackStack.push(location);
+    navForwardStack = [];
+  }
+
+  function isSameLocation(a, b) {
+    if (!a || !b) return false;
+    return a.path === b.path &&
+      a.mode === b.mode &&
+      a.anchor === b.anchor &&
+      Math.abs((a.scrollTop || 0) - (b.scrollTop || 0)) < 8;
+  }
+
+  async function navigateToLocation(location) {
+    if (!location) return;
+    if (isEditing) exitEditMode(true);
+
+    const file = fm.getFile(location.path);
+    if (!file) {
+      showToast('跳转目标不存在: ' + location.path, 'warn');
+      return;
+    }
+
+    currentViewPath = location.path;
+
+    if (file.type === 'md' || location.mode === 'md') {
+      currentMdPath = location.path;
+      setMdMode();
+      highlightTreeItem(location.path);
+      currentFileLabel.textContent = location.path;
+      await renderMarkdown(location.path);
+      requestAnimationFrame(() => {
+        contentArea.scrollTop = location.scrollTop || 0;
+      });
+      return;
+    }
+
+    if (file.type === 'html' || location.mode === 'html') {
+      currentMdPath = location.mdPath || currentMdPath;
+      setHtmlMode(currentMdPath ? `从 ${currentMdPath} 跳转` : location.path);
+      highlightTreeItem(location.path);
+      currentFileLabel.textContent = location.path;
+      hv.render(location.path, contentArea, location.anchor);
+
+      if (location.scrollTop) {
+        requestAnimationFrame(() => {
+          contentArea.scrollTop = location.scrollTop;
+        });
+      }
+      return;
+    }
+
+    currentMdPath = location.mdPath || currentMdPath;
+    setCodeMode(currentMdPath ? `从 ${currentMdPath} 跳转` : location.path);
+    highlightTreeItem(location.path);
+    currentFileLabel.textContent = location.path;
+    cv.show(location.path, contentArea, location.anchor || null);
+
+    if (!location.anchor && location.scrollTop) {
+      requestAnimationFrame(() => {
+        contentArea.scrollTop = location.scrollTop;
+      });
+    }
+  }
+
+  function navigateBack() {
+    if (navBackStack.length === 0) return;
+    const current = getCurrentLocation();
+    const target = navBackStack.pop();
+    if (current) navForwardStack.push(current);
+    navigateToLocation(target);
+  }
+
+  function navigateForward() {
+    if (navForwardStack.length === 0) return;
+    const current = getCurrentLocation();
+    const target = navForwardStack.pop();
+    if (current) navBackStack.push(current);
+    navigateToLocation(target);
   }
 
   // ---- 刷新当前视图（供文件监听回调使用） ----
@@ -72,13 +220,264 @@
     }
     const file = fm.getFile(currentViewPath);
     if (!file) return;
+    symbolIndex.rebuild();
 
     if (file.type === 'md') {
-      mdv.render(currentViewPath, contentArea, handleMdLink);
+      renderMarkdown(currentViewPath);
+    } else if (file.type === 'html') {
+      hv.render(currentViewPath, contentArea);
     } else if (currentViewMode === 'code') {
       cv.show(currentViewPath, contentArea, null);
+      clearOutline();
+      updateOutlineVisibility();
     }
     showToast('🔄 检测到外部变更，已自动刷新', 'info');
+  }
+
+  async function handleFileSystemChange(event) {
+    const change = Array.isArray(event)
+      ? { added: [], removed: [], changed: event, paths: event }
+      : {
+          added: event.added || [],
+          removed: event.removed || [],
+          changed: event.changed || [],
+          paths: event.paths || [],
+        };
+
+    console.log('📁 磁盘变更:', change);
+    symbolIndex.rebuild();
+
+    if (change.added.length > 0 || change.removed.length > 0) {
+      const activePath = currentViewPath;
+      fm.renderTree(fileTree, (node) => handleFileClick(node));
+      if (activePath && fm.getFile(activePath)) {
+        highlightTreeItem(activePath);
+      }
+    }
+
+    if (currentMdPath && change.removed.includes(currentMdPath)) {
+      currentMdPath = null;
+    }
+
+    if (currentViewPath && change.removed.includes(currentViewPath)) {
+      handleCurrentFileRemoved(currentViewPath);
+      showToast('当前文件已被删除，文件树已更新', 'warn');
+      return;
+    }
+
+    if (change.changed.includes(currentViewPath)) {
+      refreshCurrentView();
+      return;
+    }
+
+    if (change.added.length > 0 || change.removed.length > 0) {
+      if (!isEditing && currentViewMode === 'md' && currentViewPath) {
+        await renderMarkdown(currentViewPath);
+      }
+
+      const addedCount = change.added.length;
+      const removedCount = change.removed.length;
+      const parts = [];
+      if (addedCount) parts.push(`新增 ${addedCount} 个文件`);
+      if (removedCount) parts.push(`删除 ${removedCount} 个文件`);
+      showToast(parts.join('，') + '，文件树已更新', 'info');
+    }
+  }
+
+  function handleCurrentFileRemoved(path) {
+    if (isEditing) {
+      isEditing = false;
+      editFilePath = null;
+      editorArea.classList.add('hidden');
+      contentArea.classList.remove('hidden');
+      btnEditToggle.textContent = '✏️ 编辑';
+      btnEditToggle.classList.remove('active');
+      setDirty(false);
+    }
+
+    clearOutline();
+    currentMdPath = currentMdPath === path ? null : currentMdPath;
+    currentViewPath = null;
+    currentViewMode = null;
+    contentArea.className = 'content-area md-content';
+    contentArea.innerHTML = '<div class="placeholder">当前文件已被删除，请从左侧选择其他文件</div>';
+    backBar.classList.add('hidden');
+    currentFileLabel.textContent = '';
+    updateOutlineVisibility();
+  }
+
+  async function renderMarkdown(path) {
+    await mdv.render(path, contentArea, handleMdLink);
+    buildOutline();
+    updateOutlineVisibility();
+  }
+
+  function updateFileTreeVisibility() {
+    if (!leftPanel || !btnFileToggle) return;
+    const shouldShow = !isFileTreeHidden;
+    leftPanel.classList.toggle('hidden', !shouldShow);
+    if (leftResizer) leftResizer.classList.toggle('hidden', !shouldShow);
+    btnFileToggle.classList.toggle('active', shouldShow);
+    btnFileToggle.title = shouldShow ? '隐藏文件浏览' : '显示文件浏览';
+  }
+
+  function updateOutlineVisibility() {
+    if (!rightPanel || !btnOutlineToggle) return;
+    const hasOutline = outlineTree && outlineTree.children.length > 0;
+    const shouldShow = currentViewMode === 'md' && !isEditing && hasOutline && !isOutlineHidden;
+    rightPanel.classList.toggle('hidden', !shouldShow);
+    btnOutlineToggle.classList.toggle('active', shouldShow);
+    btnOutlineToggle.disabled = currentViewMode !== 'md' || !hasOutline;
+    btnOutlineToggle.title = shouldShow ? '隐藏文档结构' : '显示文档结构';
+  }
+
+  function clearOutline() {
+    if (outlineScrollHandler) {
+      contentArea.removeEventListener('scroll', outlineScrollHandler);
+      outlineScrollHandler = null;
+    }
+    if (outlineTree) outlineTree.innerHTML = '';
+  }
+
+  function buildOutline() {
+    clearOutline();
+    if (!outlineTree) return;
+
+    const headings = Array.from(contentArea.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+      .filter(heading => heading.textContent.trim());
+
+    if (headings.length === 0) {
+      outlineTree.innerHTML = '<div class="outline-empty">当前文档没有标题</div>';
+      return;
+    }
+
+    headings.forEach((heading, index) => {
+      if (!heading.id) heading.id = makeHeadingId(heading.textContent, index);
+    });
+
+    const root = { level: 0, children: [] };
+    const stack = [root];
+
+    headings.forEach((heading, index) => {
+      const level = Number(heading.tagName.slice(1));
+      const node = {
+        id: heading.id,
+        title: heading.textContent.trim(),
+        level,
+        index,
+        children: [],
+      };
+
+      while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
+      stack[stack.length - 1].children.push(node);
+      stack.push(node);
+    });
+
+    root.children.forEach(node => outlineTree.appendChild(renderOutlineNode(node)));
+    outlineScrollHandler = syncActiveOutline;
+    contentArea.addEventListener('scroll', outlineScrollHandler, { passive: true });
+    syncActiveOutline();
+  }
+
+  function renderOutlineNode(node) {
+    const item = document.createElement('div');
+    item.className = 'outline-node';
+    item.dataset.headingId = node.id;
+
+    const row = document.createElement('div');
+    row.className = 'outline-row';
+
+    if (node.children.length > 0) {
+      const toggle = document.createElement('button');
+      toggle.className = 'outline-toggle';
+      toggle.type = 'button';
+      toggle.textContent = '▾';
+      toggle.title = '展开 / 折叠';
+      toggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        item.classList.toggle('collapsed');
+        toggle.textContent = item.classList.contains('collapsed') ? '▸' : '▾';
+      });
+      row.appendChild(toggle);
+    } else {
+      const spacer = document.createElement('span');
+      spacer.className = 'outline-toggle-placeholder';
+      row.appendChild(spacer);
+    }
+
+    const link = document.createElement('button');
+    link.className = 'outline-link level-' + node.level;
+    link.type = 'button';
+    link.textContent = node.title;
+    link.title = node.title;
+    link.addEventListener('click', () => scrollToHeading(node.id));
+    row.appendChild(link);
+
+    item.appendChild(row);
+
+    if (node.children.length > 0) {
+      const children = document.createElement('div');
+      children.className = 'outline-children';
+      node.children.forEach(child => children.appendChild(renderOutlineNode(child)));
+      item.appendChild(children);
+    }
+
+    return item;
+  }
+
+  function makeHeadingId(text, index) {
+    const slug = text.trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '');
+    return 'heading-' + (slug || index);
+  }
+
+  function scrollToHeading(id) {
+    const heading = document.getElementById(id);
+    if (!heading) return;
+    contentArea.scrollTo({
+      top: heading.offsetTop - 16,
+      behavior: 'smooth',
+    });
+    setActiveOutline(id);
+  }
+
+  function syncActiveOutline() {
+    const headings = Array.from(contentArea.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+    if (headings.length === 0) return;
+
+    const scrollTop = contentArea.scrollTop + 28;
+    let active = headings[0];
+    for (const heading of headings) {
+      if (heading.offsetTop <= scrollTop) active = heading;
+      else break;
+    }
+    setActiveOutline(active.id);
+  }
+
+  function setActiveOutline(id) {
+    if (!outlineTree) return;
+    outlineTree.querySelectorAll('.outline-node.active').forEach(el => el.classList.remove('active'));
+    const item = outlineTree.querySelector(`.outline-node[data-heading-id="${CSS.escape(id)}"]`);
+    if (!item) return;
+    item.classList.add('active');
+    expandOutlineParents(item);
+  }
+
+  function expandOutlineParents(item) {
+    let parent = item.parentElement;
+    while (parent && parent !== outlineTree) {
+      if (parent.classList.contains('outline-children')) {
+        const node = parent.parentElement;
+        if (node) {
+          node.classList.remove('collapsed');
+          const toggle = node.querySelector(':scope > .outline-row > .outline-toggle');
+          if (toggle) toggle.textContent = '▾';
+        }
+      }
+      parent = parent.parentElement;
+    }
   }
 
   // ---- 编辑模式 ----
@@ -92,6 +491,7 @@
 
     contentArea.classList.add('hidden');
     editorArea.classList.remove('hidden');
+    updateOutlineVisibility();
     editorArea.value = file.content;
     editorArea.focus();
 
@@ -112,11 +512,17 @@
     editorArea.classList.add('hidden');
     contentArea.classList.remove('hidden');
 
-    if (currentMdPath) {
-      mdv.render(currentMdPath, contentArea, handleMdLink);
+    if (currentViewMode === 'html' && currentViewPath) {
+      hv.render(currentViewPath, contentArea);
+      clearOutline();
+      updateOutlineVisibility();
+    } else if (currentMdPath) {
+      renderMarkdown(currentMdPath);
       currentFileLabel.textContent = currentMdPath;
     } else if (currentViewMode === 'code' && currentViewPath) {
       cv.show(currentViewPath, contentArea, null);
+      clearOutline();
+      updateOutlineVisibility();
     }
   }
 
@@ -124,7 +530,7 @@
     if (isEditing) {
       exitEditMode(true);
     } else {
-      const targetPath = currentMdPath || currentViewPath;
+      const targetPath = currentViewPath || currentMdPath;
       if (targetPath && fm.getFile(targetPath)) {
         enterEditMode(targetPath);
       }
@@ -138,6 +544,7 @@
     const file = fm.getFile(editFilePath);
     if (!file) return;
     file.content = newContent;
+    if (file.type === 'code') symbolIndex.rebuild();
     setDirty(false);
 
     if (fsa.isNative) {
@@ -196,9 +603,39 @@
     if (item) item.classList.add('active');
   }
 
+  function findNavigablePath(path) {
+    if (fm.getFile(path)) return path;
+
+    const normalized = String(path || '').replace(/\/+$/g, '');
+    const candidates = [];
+    if (normalized !== path) {
+      candidates.push(normalized + '/index.html', normalized + '/index.htm');
+    }
+
+    const lastSegment = normalized.split('/').pop() || '';
+    const hasExtension = /\.[^/.]+$/.test(lastSegment);
+    if (!hasExtension) {
+      const prefix = normalized ? normalized + '/' : '';
+      candidates.push(prefix + 'index.html', prefix + 'index.htm');
+      if (normalized) candidates.push(normalized + '.html', normalized + '.htm');
+    }
+
+    const seen = new Set();
+    for (const candidate of candidates) {
+      if (seen.has(candidate)) continue;
+      seen.add(candidate);
+      if (fm.getFile(candidate)) return candidate;
+    }
+
+    return path;
+  }
+
   // ---- 上传流程 ----
   async function onFilesLoaded() {
     const mdFiles = fm.getMdFiles();
+    const htmlFiles = fm.getHtmlFiles ? fm.getHtmlFiles() : [];
+    resetNavigationHistory();
+    symbolIndex.rebuild();
     ui.showUploadOverlay(false);
     fm.renderTree(fileTree, (node) => handleFileClick(node));
 
@@ -208,17 +645,20 @@
       highlightTreeItem(firstMd);
       currentFileLabel.textContent = firstMd;
       setMdMode();
-      await mdv.render(firstMd, contentArea, handleMdLink);
+      await renderMarkdown(firstMd);
+    } else if (htmlFiles.length > 0) {
+      const indexHtml = htmlFiles.find(p => /(^|\/)index\.html?$/i.test(p));
+      const firstHtml = indexHtml || htmlFiles[0];
+      highlightTreeItem(firstHtml);
+      currentFileLabel.textContent = firstHtml;
+      currentViewPath = firstHtml;
+      setHtmlMode();
+      hv.render(firstHtml, contentArea);
     }
 
     // 启动文件监听
     if (fsa.isNative) {
-      fsa.startWatching((changedPaths) => {
-        console.log('📁 磁盘变更:', changedPaths);
-        if (changedPaths.includes(currentViewPath)) {
-          refreshCurrentView();
-        }
-      });
+      fsa.startWatching(handleFileSystemChange);
     }
   }
 
@@ -283,6 +723,7 @@
     fsa.stopWatching();
     fm.reset();
     fileTree.innerHTML = '';
+    clearOutline();
     contentArea.className = 'content-area md-content';
     contentArea.innerHTML = '<div class="placeholder">👈 从左侧文件树选择一个文件</div>';
     contentArea.classList.remove('hidden');
@@ -292,17 +733,22 @@
     currentMdPath = null;
     currentViewPath = null;
     currentViewMode = null;
+    resetNavigationHistory();
     isEditing = false;
     editFilePath = null;
+    isFileTreeHidden = false;
+    isOutlineHidden = false;
     setDirty(false);
     btnEditToggle.textContent = '✏️ 编辑';
     btnEditToggle.classList.remove('active');
+    updateFileTreeVisibility();
     ui.showUploadOverlay(true);
   });
 
   // ---- 文件树点击 ----
   function handleFileClick(node) {
     if (isEditing) exitEditMode(true);
+    pushCurrentLocation();
 
     highlightTreeItem(node.path);
     currentFileLabel.textContent = node.path;
@@ -311,7 +757,10 @@
     if (node.type === 'md') {
       currentMdPath = node.path;
       setMdMode();
-      mdv.render(node.path, contentArea, handleMdLink);
+      renderMarkdown(node.path);
+    } else if (node.type === 'html') {
+      setHtmlMode(currentMdPath ? `从 ${currentMdPath} 跳转` : node.path);
+      hv.render(node.path, contentArea);
     } else {
       setCodeMode(node.path);
       cv.show(node.path, contentArea, null);
@@ -322,7 +771,8 @@
   function handleMdLink(targetPath, anchor) {
     if (isEditing) exitEditMode(true);
 
-    const file = fm.getFile(targetPath);
+    const actualPath = findNavigablePath(targetPath);
+    const file = fm.getFile(actualPath);
     if (!file) {
       const banner = document.createElement('div');
       banner.style.cssText = 'background:#fef2f2;color:#ef4444;padding:8px 16px;font-size:13px;';
@@ -332,27 +782,94 @@
       return;
     }
 
-    currentViewPath = targetPath;
+    pushCurrentLocation();
+    currentViewPath = actualPath;
 
     if (file.type === 'md') {
-      currentMdPath = targetPath;
+      currentMdPath = actualPath;
       setMdMode();
-      highlightTreeItem(targetPath);
-      currentFileLabel.textContent = targetPath;
-      mdv.render(targetPath, contentArea, handleMdLink);
+      highlightTreeItem(actualPath);
+      currentFileLabel.textContent = actualPath;
+      renderMarkdown(actualPath);
+    } else if (file.type === 'html') {
+      setHtmlMode(currentMdPath ? `从 ${currentMdPath} 跳转` : actualPath);
+      highlightTreeItem(actualPath);
+      currentFileLabel.textContent = actualPath;
+      hv.render(actualPath, contentArea, anchor);
     } else {
       setCodeMode(`从 ${currentMdPath} 跳转`);
-      cv.show(targetPath, contentArea, anchor);
+      cv.show(actualPath, contentArea, anchor);
     }
+  }
+
+  function handleCodeSymbolClick({ name, path, line }) {
+    const definition = symbolIndex.findDefinition(name, path, line);
+    if (!definition) {
+      showToast('未找到定义: ' + name, 'warn');
+      return;
+    }
+
+    if (definition.path === path && definition.line === line) {
+      showToast('已经在定义处: ' + name, 'info');
+      return;
+    }
+
+    pushCurrentLocation('L' + line);
+    currentViewPath = definition.path;
+    setCodeMode(currentMdPath ? `从 ${currentMdPath} 跳转` : `定义: ${name}`);
+    highlightTreeItem(definition.path);
+    currentFileLabel.textContent = definition.path;
+    cv.show(definition.path, contentArea, definition.anchor);
   }
 
   // ---- 快捷键 ----
   document.addEventListener('keydown', (e) => {
+    if (!isEditing && (e.metaKey || e.ctrlKey) && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      navigateBack();
+      return;
+    }
+    if (!isEditing && (e.metaKey || e.ctrlKey) && e.key === 'ArrowRight') {
+      e.preventDefault();
+      navigateForward();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 'o') {
       e.preventDefault();
       btnReupload.click();
     }
   });
+
+  btnFileToggle.addEventListener('click', () => {
+    isFileTreeHidden = !isFileTreeHidden;
+    updateFileTreeVisibility();
+  });
+
+  btnFileClose.addEventListener('click', () => {
+    isFileTreeHidden = true;
+    updateFileTreeVisibility();
+  });
+
+  btnOutlineToggle.addEventListener('click', () => {
+    isOutlineHidden = !isOutlineHidden;
+    updateOutlineVisibility();
+  });
+
+  btnOutlineClose.addEventListener('click', () => {
+    isOutlineHidden = true;
+    updateOutlineVisibility();
+  });
+
+  window.addEventListener('message', (e) => {
+    const data = e.data || {};
+    if (data.type !== 'html-viewer:navigate') return;
+    const basePath = currentViewMode === 'html' ? currentViewPath : currentMdPath;
+    if (!basePath) return;
+    const resolved = fm.resolvePath(basePath, data.href);
+    handleMdLink(resolved.path, resolved.anchor);
+  });
+
+  updateFileTreeVisibility();
 
   console.log('✅ Mermaid Viewer 已就绪');
 })();

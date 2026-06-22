@@ -7,6 +7,7 @@ class FileManager {
     this.files = {};
     this.tree = null;
     this.rootName = 'project';
+    this._objectUrls = new Set();
   }
 
   /* ---------- 上传入口 ---------- */
@@ -34,10 +35,16 @@ class FileManager {
       if (file.dir) return;
       if (this._isIgnored(relativePath)) return;
       promises.push((async () => {
-        const content = await file.async('string');
         const parts = relativePath.split('/');
         const name = parts[parts.length - 1];
-        this.files[relativePath] = { name, content, type: this._getType(name) };
+        const type = this._getType(name);
+        if (type === 'image') {
+          const blob = await file.async('blob');
+          this.files[relativePath] = this._makeImageFile(name, blob);
+        } else {
+          const content = await file.async('string');
+          this.files[relativePath] = { name, content, type };
+        }
       })());
     });
     await Promise.all(promises);
@@ -54,10 +61,15 @@ class FileManager {
       const relativePath = file.webkitRelativePath || file.name;
       if (this._isIgnored(relativePath)) continue;
       promises.push((async () => {
-        const content = await file.text();
         const parts = relativePath.split('/');
         const name = parts[parts.length - 1];
-        this.files[relativePath] = { name, content, type: this._getType(name) };
+        const type = this._getType(name);
+        if (type === 'image') {
+          this.files[relativePath] = this._makeImageFile(name, file);
+        } else {
+          const content = await file.text();
+          this.files[relativePath] = { name, content, type };
+        }
       })());
     }
     await Promise.all(promises);
@@ -69,6 +81,7 @@ class FileManager {
   /* ---------- 内部方法 ---------- */
 
   reset() {
+    this._revokeObjectUrls();
     this.files = {};
     this.tree = null;
     this.rootName = 'project';
@@ -83,12 +96,69 @@ class FileManager {
   _getType(name) {
     const ext = name.split('.').pop().toLowerCase();
     if (['md', 'markdown'].includes(ext)) return 'md';
+    if (['html', 'htm', 'xhtml'].includes(ext)) return 'html';
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'].includes(ext)) return 'image';
     if (['py', 'js', 'ts', 'java', 'go', 'rs', 'c', 'cpp', 'h',
          'css', 'html', 'json', 'yaml', 'yml', 'toml', 'xml',
          'sh', 'bash', 'zsh', 'sql', 'rb', 'php', 'swift',
          'kt', 'scala', 'r', 'lua', 'txt', 'conf', 'cfg',
          'ini', 'env', 'log'].includes(ext)) return 'code';
     return 'other';
+  }
+
+  _makeImageFile(name, blob) {
+    const typedBlob = blob.type
+      ? blob
+      : new Blob([blob], { type: this._getMimeType(name) });
+    const url = URL.createObjectURL(typedBlob);
+    this._objectUrls.add(url);
+    return {
+      name,
+      content: '',
+      type: 'image',
+      blob: typedBlob,
+      url,
+    };
+  }
+
+  _replaceImageBlob(file, blob) {
+    if (file.url) {
+      URL.revokeObjectURL(file.url);
+      this._objectUrls.delete(file.url);
+    }
+    const next = this._makeImageFile(file.name, blob);
+    file.content = '';
+    file.type = 'image';
+    file.blob = next.blob;
+    file.url = next.url;
+  }
+
+  _releaseFileResource(file) {
+    if (!file || file.type !== 'image' || !file.url) return;
+    URL.revokeObjectURL(file.url);
+    this._objectUrls.delete(file.url);
+    file.url = '';
+  }
+
+  _revokeObjectUrls() {
+    for (const url of this._objectUrls) URL.revokeObjectURL(url);
+    this._objectUrls.clear();
+  }
+
+  _getMimeType(name) {
+    const ext = name.split('.').pop().toLowerCase();
+    const types = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      svg: 'image/svg+xml',
+      bmp: 'image/bmp',
+      ico: 'image/x-icon',
+      avif: 'image/avif',
+    };
+    return types[ext] || 'application/octet-stream';
   }
 
   _stripTopFolder() {
@@ -114,8 +184,13 @@ class FileManager {
         if (this._isIgnored(entry.name)) continue;
         const file = await this._entryToFile(entry);
         const path = prefix + entry.name;
-        const content = await file.text();
-        this.files[path] = { name: entry.name, content, type: this._getType(entry.name) };
+        const type = this._getType(entry.name);
+        if (type === 'image') {
+          this.files[path] = this._makeImageFile(entry.name, file);
+        } else {
+          const content = await file.text();
+          this.files[path] = { name: entry.name, content, type };
+        }
       } else if (entry.isDirectory) {
         if (this._isIgnored(entry.name + '/')) continue;
         const dirReader = entry.createReader();
@@ -173,12 +248,37 @@ class FileManager {
     return Object.keys(this.files).filter(p => this.files[p].type === 'md');
   }
 
+  getHtmlFiles() {
+    return Object.keys(this.files).filter(p => this.files[p].type === 'html');
+  }
+
+  getResourceUrl(path) {
+    const file = this.getFile(path);
+    if (!file) return null;
+    if (file.type === 'image') return file.url || null;
+    return null;
+  }
+
   resolvePath(baseMdPath, relativeLink) {
-    const [linkPath, anchor] = relativeLink.split('#');
+    const rawLink = String(relativeLink || '').trim();
+    const hashIndex = rawLink.indexOf('#');
+    const beforeHash = hashIndex >= 0 ? rawLink.slice(0, hashIndex) : rawLink;
+    const anchor = hashIndex >= 0 ? rawLink.slice(hashIndex + 1) : null;
+    const queryIndex = beforeHash.indexOf('?');
+    const rawPath = queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash;
+    const query = queryIndex >= 0 ? beforeHash.slice(queryIndex + 1) : null;
+
+    if (!rawPath && (anchor || query)) {
+      return { path: baseMdPath, anchor: anchor || null, query: query || null };
+    }
+
+    let linkPath = this._decodeLinkPath(rawPath).replace(/\\/g, '/');
     const baseDir = baseMdPath.includes('/')
       ? baseMdPath.split('/').slice(0, -1).join('/')
       : '';
-    const parts = (baseDir ? baseDir + '/' : '') + linkPath;
+    const parts = linkPath.startsWith('/')
+      ? linkPath
+      : (baseDir ? baseDir + '/' : '') + linkPath;
     const segments = parts.split('/');
     const resolved = [];
     for (const seg of segments) {
@@ -187,7 +287,15 @@ class FileManager {
       resolved.push(seg);
     }
     const targetPath = resolved.join('/');
-    return { path: targetPath, anchor: anchor || null };
+    return { path: targetPath, anchor: anchor || null, query: query || null };
+  }
+
+  _decodeLinkPath(path) {
+    try {
+      return decodeURI(path);
+    } catch (_) {
+      return path;
+    }
   }
 
   /* ---------- 渲染文件树（可折叠） ---------- */
@@ -277,7 +385,7 @@ class FileManager {
     if (name.match(/\.(py|js|ts|java|go|rs|c|cpp|h|rb|php|swift|kt|scala|r|lua)$/)) return '💻';
     if (name.match(/\.(css|html|xml|json|yaml|yml|toml|ini|cfg|conf)$/)) return '⚙️';
     if (name.match(/\.(sh|bash|zsh|ps1)$/)) return '📜';
-    if (name.match(/\.(png|jpg|jpeg|gif|svg|ico)$/)) return '🖼️';
+    if (this._getType(name) === 'image') return '🖼️';
     return '📄';
   }
 }

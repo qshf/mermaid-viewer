@@ -48,6 +48,8 @@
     <span id="current-file" class="current-file"></span>
     <span id="dirty-indicator" class="dirty-indicator hidden" title="有未保存的更改">●</span>
     <div class="toolbar-actions">
+      <button id="btn-file-toggle" class="btn btn-sm" title="显示 / 隐藏文件浏览">☰ 文件</button>
+      <button id="btn-outline-toggle" class="btn btn-sm" title="显示 / 隐藏文档结构">☰ 结构</button>
       <button id="btn-edit-toggle" class="btn btn-sm" title="编辑 / 预览">✏️ 编辑</button>
       <button id="btn-reupload" class="btn btn-sm" title="重新打开">📁 打开</button>
     </div>
@@ -55,7 +57,10 @@
 
   <div id="main-container">
     <aside id="left-panel">
-      <div class="panel-header">📂 文件浏览</div>
+      <div class="panel-header panel-header-actions">
+        <span>📂 文件浏览</span>
+        <button id="btn-file-close" class="panel-icon-btn" title="隐藏文件浏览">×</button>
+      </div>
       <div id="file-tree" class="file-tree"></div>
     </aside>
 
@@ -71,6 +76,14 @@
       </div>
       <textarea id="editor-area" class="editor-area hidden" spellcheck="false"></textarea>
     </main>
+
+    <aside id="right-panel">
+      <div class="panel-header outline-header">
+        <span>文档结构</span>
+        <button id="btn-outline-close" class="panel-icon-btn" title="隐藏文档结构">×</button>
+      </div>
+      <div id="outline-tree" class="outline-tree"></div>
+    </aside>
   </div>
 </div>
 
@@ -102,6 +115,8 @@
 <script src="js/file-manager.js"></script>
 <script src="js/fs-access.js"></script>
 <script src="js/md-viewer.js"></script>
+<script src="js/html-viewer.js"></script>
+<script src="js/symbol-index.js"></script>
 <script src="js/code-viewer.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/app.js"></script>
