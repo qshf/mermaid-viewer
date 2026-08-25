@@ -62,6 +62,25 @@ body {
 .upload-box h2 { font-size: 22px; margin-bottom: 8px; color: var(--text); }
 .upload-box p  { font-size: 14px; color: var(--text-muted); margin-bottom: 24px; }
 .upload-buttons { display: flex; gap: 12px; justify-content: center; margin-bottom: 16px; }
+.directory-filter {
+  display: grid; gap: 6px;
+  margin: 0 auto 12px;
+  max-width: 390px;
+  text-align: left;
+}
+.directory-filter span {
+  color: var(--text); font-size: 13px; font-weight: 600;
+}
+.directory-filter input {
+  width: 100%; min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 4px;
+  color: var(--text); background: #fff; font: inherit; font-size: 13px;
+}
+.directory-filter input:focus {
+  outline: 2px solid #c7d2fe; border-color: var(--primary);
+}
+.filter-hint { font-size: 12px !important; margin-bottom: 12px !important; }
 .upload-hint { font-size: 12px; color: var(--text-muted); }
 
 #upload-overlay.drag-over .upload-box {

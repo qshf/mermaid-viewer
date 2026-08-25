@@ -37,6 +37,11 @@
         📂 打开本地文件夹（可编辑保存）
       </button>
     </div>
+    <label class="directory-filter" for="directory-filter-input">
+      <span>打开时忽略目录</span>
+      <input id="directory-filter-input" type="text" value=".venv, data" placeholder="例如：.venv, data, node_modules" autocomplete="off">
+    </label>
+    <p class="filter-hint">用逗号分隔目录名；匹配的目录及其全部内容不会被读取。</p>
     <p class="upload-hint">也可直接拖拽到此处</p>
   </div>
 </div>

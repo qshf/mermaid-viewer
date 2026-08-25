@@ -8,6 +8,7 @@ class FileManager {
     this.tree = null;
     this.rootName = 'project';
     this._objectUrls = new Set();
+    this._ignoredDirectories = new Set(['.venv', 'data']);
   }
 
   /* ---------- 上传入口 ---------- */
@@ -87,9 +88,23 @@ class FileManager {
     this.rootName = 'project';
   }
 
+  setIgnoredDirectories(value) {
+    const names = Array.isArray(value)
+      ? value
+      : String(value || '').split(/[,，\n]/);
+    this._ignoredDirectories = new Set(
+      names
+        .map(name => String(name).trim().replace(/^\/+|\/+$/g, ''))
+        .filter(Boolean)
+    );
+  }
+
   _isIgnored(path) {
-    return path.split('/').some(p =>
-      p.startsWith('.') || p === '__pycache__' || p === '__MACOSX'
+    return path.split('/').filter(Boolean).some(part =>
+      part.startsWith('.') ||
+      part === '__pycache__' ||
+      part === '__MACOSX' ||
+      this._ignoredDirectories.has(part)
     );
   }
 

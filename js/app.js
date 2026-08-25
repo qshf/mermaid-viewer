@@ -22,6 +22,7 @@
   const dirtyIndicator = document.getElementById('dirty-indicator');
   const zipInput       = document.getElementById('zip-input');
   const folderInput    = document.getElementById('folder-input');
+  const directoryFilterInput = document.getElementById('directory-filter-input');
   const btnReupload    = document.getElementById('btn-reupload');
   const btnOpenNative  = document.getElementById('btn-open-native');
   const btnEditToggle  = document.getElementById('btn-edit-toggle');
@@ -51,6 +52,10 @@
   let outlineScrollHandler = null;
   let navBackStack = [];
   let navForwardStack = [];
+
+  function syncDirectoryFilter() {
+    fm.setIgnoredDirectories(directoryFilterInput ? directoryFilterInput.value : '');
+  }
 
   cv.onSymbolClick = handleCodeSymbolClick;
 
@@ -666,6 +671,7 @@
   zipInput.addEventListener('change', async () => {
     const file = zipInput.files[0];
     if (!file) return;
+    syncDirectoryFilter();
     await fm.handleZip(file);
     await onFilesLoaded();
   });
@@ -673,6 +679,7 @@
   // 文件夹选择器
   folderInput.addEventListener('change', async () => {
     if (folderInput.files.length === 0) return;
+    syncDirectoryFilter();
     await fm.handleFolderInput(folderInput);
     await onFilesLoaded();
   });
@@ -697,11 +704,13 @@
       item => item.kind === 'file' && item.type === 'application/zip'
     );
     if (zipItem) {
+      syncDirectoryFilter();
       await fm.handleZip(zipItem.getAsFile());
       await onFilesLoaded();
       return;
     }
 
+    syncDirectoryFilter();
     const success = await fm.handleDrop(items);
     if (success) await onFilesLoaded();
   });
@@ -709,6 +718,7 @@
   // 打开本地文件夹
   btnOpenNative.addEventListener('click', async () => {
     try {
+      syncDirectoryFilter();
       await fsa.openDirectory();
       await onFilesLoaded();
     } catch (err) {

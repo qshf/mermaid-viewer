@@ -170,12 +170,14 @@ class MDViewer {
     const out = [];
     let inBlock = false;
     let buf = [];
+    let closingDelimiter = null;
 
     for (const line of lines) {
       if (!inBlock) {
         if (/^\s*\$\$\s*$/.test(line)) {
           inBlock = true;
           buf = [];
+          closingDelimiter = '$$';
         }
         else if (/^\s*\$\$/.test(line) && /\$\$\s*$/.test(line) && line.trim() !== '$$') {
           const formula = line.replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '').trim();
@@ -184,16 +186,34 @@ class MDViewer {
         else if (/^\s*\$\$/.test(line)) {
           inBlock = true;
           buf = [line.replace(/^\s*\$\$/, '')];
+          closingDelimiter = '$$';
+        }
+        else if (/^\s*\\\[\s*$/.test(line)) {
+          inBlock = true;
+          buf = [];
+          closingDelimiter = '\\]';
+        }
+        else if (/^\s*\\\[/.test(line) && /\\\]\s*$/.test(line)) {
+          const formula = line.replace(/^\s*\\\[/, '').replace(/\\\]\s*$/, '').trim();
+          out.push(this._mathPlaceholder(mathBlocks, formula, true));
+        }
+        else if (/^\s*\\\[/.test(line)) {
+          inBlock = true;
+          buf = [line.replace(/^\s*\\\[/, '')];
+          closingDelimiter = '\\]';
         }
         else {
           out.push(line);
         }
       } else {
-        if (/\$\$\s*$/.test(line)) {
-          buf.push(line.replace(/\$\$\s*$/, ''));
+        const isBracketBlock = closingDelimiter === '\\]';
+        const isClosed = isBracketBlock ? /\\\]\s*$/.test(line) : /\$\$\s*$/.test(line);
+        if (isClosed) {
+          buf.push(line.replace(isBracketBlock ? /\\\]\s*$/ : /\$\$\s*$/, ''));
           out.push(this._mathPlaceholder(mathBlocks, buf.join('\n').trim(), true));
           inBlock = false;
           buf = [];
+          closingDelimiter = null;
         } else {
           buf.push(line);
         }
@@ -201,7 +221,7 @@ class MDViewer {
     }
 
     if (inBlock) {
-      out.push('$$');
+      out.push(closingDelimiter === '\\]' ? '\\[' : '$$');
       out.push(...buf);
     }
 
