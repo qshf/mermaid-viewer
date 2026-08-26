@@ -7,6 +7,7 @@ class MDViewer {
     this.fm = fileManager;
     this.currentMdPath = null;
     this.mermaidIdCounter = 0;
+    this.renderVersion = 0;
 
     if (typeof marked !== 'undefined') {
       marked.setOptions({ breaks: true, gfm: true });
@@ -33,14 +34,16 @@ class MDViewer {
     }
   }
 
-  async render(path, container, onLinkClick) {
+  async render(path, container, onLinkClick, contentOverride = null, renderVersion = null) {
+    renderVersion = renderVersion || ++this.renderVersion;
     const file = this.fm.getFile(path);
     if (!file) {
       container.innerHTML = '<div class="placeholder">\u274c 文件不存在</div>';
       return;
     }
     this.currentMdPath = path;
-    let rawMd = file.content;
+    // 编辑态传入临时内容时不改写文件管理器中的已保存版本。
+    let rawMd = typeof contentOverride === 'string' ? contentOverride : file.content;
 
     // ---- 1. extract fenced blocks before math parsing ----
     const codeBlocks = [];
@@ -67,6 +70,8 @@ class MDViewer {
     } catch (e) {
       html = '<div class="mermaid-error">Markdown parse error: ' + this._esc(e.message) + '</div>';
     }
+    // Mermaid 是异步渲染的。输入很快时，较早的结果不能覆盖更新后的预览。
+    if (renderVersion !== this.renderVersion) return;
     container.innerHTML = html;
 
     // ---- 6. hydrate math placeholders after Markdown parse ----
@@ -84,14 +89,17 @@ class MDViewer {
     // ---- 8. render mermaid ----
     if (typeof mermaid !== 'undefined') {
       for (const block of mermaidBlocks) {
+        if (renderVersion !== this.renderVersion) return;
         const target = container.querySelector('#' + block.id);
         if (!target) continue;
         try {
           const { svg } = await mermaid.render(block.id + '-s', block.code);
+          if (renderVersion !== this.renderVersion) return;
           target.innerHTML = svg;
           this._prepareMermaidSvg(target.querySelector('svg'));
           target.parentElement.style.cursor = 'pointer';
         } catch (err) {
+          if (renderVersion !== this.renderVersion) return;
           target.innerHTML = '<div class="mermaid-error">\u26a0\ufe0f Mermaid: ' + this._esc(err.message) + '</div>';
           target.parentElement.style.cursor = 'default';
         }
@@ -118,6 +126,29 @@ class MDViewer {
     });
   }
 
+  async renderLive(path, container, onLinkClick, content) {
+    const file = this.fm.getFile(path);
+    if (!file) {
+      container.innerHTML = '<div class="placeholder">\u274c 文件不存在</div>';
+      return [];
+    }
+
+    const renderVersion = ++this.renderVersion;
+    const blocks = this._splitLiveBlocks(content);
+    container.innerHTML = '';
+
+    for (let index = 0; index < blocks.length; index++) {
+      if (renderVersion !== this.renderVersion) return blocks;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'live-preview-block';
+      wrapper.dataset.liveBlockIndex = String(index);
+      container.appendChild(wrapper);
+      await this.render(path, wrapper, onLinkClick, blocks[index].source, renderVersion);
+    }
+
+    return blocks;
+  }
+
   /* ======== fenced code / Mermaid ======== */
 
   _extractFencedBlocks(md, codeBlocks, mermaidBlocks) {
@@ -133,6 +164,45 @@ class MDViewer {
         codeBlocks.push(match.slice(prefix.length));
         return prefix + '\x00C' + (codeBlocks.length - 1) + '\x00';
       });
+  }
+
+  _splitLiveBlocks(source) {
+    const text = String(source || '');
+    const lines = text.split('\n');
+    const offsets = [];
+    const blocks = [];
+    let offset = 0;
+    let startLine = 0;
+    let fence = null;
+
+    lines.forEach(line => {
+      offsets.push(offset);
+      offset += line.length + 1;
+    });
+
+    const pushBlock = (endLine) => {
+      if (endLine < startLine) return;
+      const start = offsets[startLine] || 0;
+      const end = endLine + 1 < offsets.length ? offsets[endLine + 1] - 1 : text.length;
+      const block = text.slice(start, end);
+      if (block.trim()) blocks.push({ start, end, source: block });
+    };
+
+    lines.forEach((line, index) => {
+      const match = line.match(/^\s*(`{3,}|~{3,})/);
+      if (match) {
+        if (!fence) fence = match[1][0];
+        else if (fence === match[1][0]) fence = null;
+      }
+
+      if (!fence && !line.trim()) {
+        pushBlock(index - 1);
+        startLine = index + 1;
+      }
+    });
+
+    if (startLine < lines.length) pushBlock(lines.length - 1);
+    return blocks;
   }
 
   _protectInlineCode(md, inlineCode) {

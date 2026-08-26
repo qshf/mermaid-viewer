@@ -11,6 +11,7 @@
   const fileTree       = document.getElementById('file-tree');
   const contentArea    = document.getElementById('content-area');
   const editorArea     = document.getElementById('editor-area');
+  const centerPanel    = document.getElementById('center-panel');
   const leftPanel      = document.getElementById('left-panel');
   const leftResizer    = document.getElementById('resizer-left');
   const rightPanel     = document.getElementById('right-panel');
@@ -52,6 +53,12 @@
   let outlineScrollHandler = null;
   let navBackStack = [];
   let navForwardStack = [];
+  let livePreviewTimer = null;
+  let livePreviewVersion = 0;
+  let draftContent = '';
+  let liveBlocks = [];
+  let activeLiveBlock = -1;
+  let pendingLiveBlock = -1;
 
   function syncDirectoryFilter() {
     fm.setIgnoredDirectories(directoryFilterInput ? directoryFilterInput.value : '');
@@ -293,6 +300,14 @@
     if (isEditing) {
       isEditing = false;
       editFilePath = null;
+      draftContent = '';
+      liveBlocks = [];
+      pendingLiveBlock = -1;
+      clearTimeout(livePreviewTimer);
+      livePreviewVersion++;
+      centerPanel.classList.remove('live-editing');
+      editorArea.classList.remove('inline-source-editor');
+      ['top', 'left', 'width', 'height'].forEach(prop => editorArea.style.removeProperty(prop));
       editorArea.classList.add('hidden');
       contentArea.classList.remove('hidden');
       btnEditToggle.textContent = '✏️ 编辑';
@@ -316,6 +331,122 @@
     buildOutline();
     updateOutlineVisibility();
   }
+
+  function renderEditingPreview(delay = 120) {
+    if (!isEditing || !editFilePath) return;
+    const file = fm.getFile(editFilePath);
+    if (!file || file.type !== 'md') return;
+
+    const previewVersion = ++livePreviewVersion;
+    clearTimeout(livePreviewTimer);
+    livePreviewTimer = setTimeout(async () => {
+      if (!isEditing || !editFilePath) return;
+      const blocks = await mdv.renderLive(editFilePath, contentArea, handleMdLink, draftContent);
+      if (previewVersion !== livePreviewVersion || !isEditing) return;
+      liveBlocks = blocks;
+      decorateLivePreview();
+      if (isEditing && editFilePath) {
+        buildOutline();
+        updateOutlineVisibility();
+      }
+    }, delay);
+  }
+
+  function decorateLivePreview() {
+    if (!isEditing || !editFilePath || fm.getFile(editFilePath)?.type !== 'md') return;
+    contentArea.querySelectorAll('.live-preview-block').forEach(el => {
+      el.addEventListener('click', handleLiveBlockClick, true);
+    });
+    if (pendingLiveBlock >= 0) {
+      const target = pendingLiveBlock;
+      pendingLiveBlock = -1;
+      activateLiveBlock(target, true);
+    }
+  }
+
+  function handleLiveBlockClick(event) {
+    if (!isEditing) return;
+    if (event.target === editorArea) return;
+    const el = event.currentTarget;
+    const index = Number(el.dataset.liveBlockIndex);
+    if (!Number.isNaN(index)) {
+      event.preventDefault();
+      event.stopPropagation();
+      activateLiveBlock(index, true);
+    }
+  }
+
+  function activateLiveBlock(index, focus) {
+    if (!liveBlocks.length) return;
+    index = Math.max(0, Math.min(index, liveBlocks.length - 1));
+    if (activeLiveBlock >= 0 && activeLiveBlock !== index) {
+      pendingLiveBlock = index;
+      closeLiveBlock();
+      return;
+    }
+
+    activeLiveBlock = index;
+    const block = liveBlocks[activeLiveBlock];
+    const preview = contentArea.querySelector(`[data-live-block-index="${activeLiveBlock}"]`);
+    if (!preview) return;
+
+    preview.innerHTML = '';
+    editorArea.value = draftContent.slice(block.start, block.end);
+    editorArea.classList.add('inline-source-editor');
+    editorArea.classList.remove('hidden');
+    preview.appendChild(editorArea);
+    resizeLiveEditor();
+
+    if (focus) {
+      editorArea.focus();
+      editorArea.setSelectionRange(editorArea.value.length, editorArea.value.length);
+    }
+  }
+
+  function resizeLiveEditor() {
+    editorArea.style.height = '0';
+    editorArea.style.height = Math.max(28, editorArea.scrollHeight) + 'px';
+  }
+
+  function closeLiveBlock() {
+    if (activeLiveBlock < 0) return;
+    activeLiveBlock = -1;
+    editorArea.remove();
+    editorArea.classList.add('hidden');
+    editorArea.classList.remove('inline-source-editor');
+    renderEditingPreview(0);
+  }
+
+  contentArea.addEventListener('click', (event) => {
+    if (!isEditing || fm.getFile(editFilePath)?.type !== 'md') return;
+    const directBlock = event.target.closest('.live-preview-block');
+    if (directBlock) return;
+
+    // 左侧内边距、行间空白也按垂直位置归属到最近的 Markdown 块。
+    const blocks = Array.from(contentArea.querySelectorAll('.live-preview-block'));
+    if (blocks.length === 0) return closeLiveBlock();
+    const y = event.clientY;
+    let nearest = -1;
+    let distance = Infinity;
+    blocks.forEach(block => {
+      const rect = block.getBoundingClientRect();
+      const gap = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      if (gap < distance) {
+        distance = gap;
+        nearest = Number(block.dataset.liveBlockIndex);
+      }
+    });
+    if (nearest >= 0 && distance <= 24) activateLiveBlock(nearest, true);
+    else closeLiveBlock();
+  });
+  editorArea.addEventListener('keydown', (event) => {
+    if (!isEditing || event.key !== 'Tab') return;
+    event.preventDefault();
+    const start = editorArea.selectionStart;
+    const end = editorArea.selectionEnd;
+    editorArea.setRangeText('\t', start, end, 'end');
+    editorArea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 
   function updateFileTreeVisibility() {
     if (!leftPanel || !btnFileToggle) return;
@@ -491,14 +622,25 @@
     if (!file) return;
     editFilePath = path;
     isEditing = true;
+    draftContent = file.content;
+    liveBlocks = [];
+    activeLiveBlock = -1;
+    pendingLiveBlock = -1;
     btnEditToggle.textContent = '👁 预览';
     btnEditToggle.classList.add('active');
 
-    contentArea.classList.add('hidden');
-    editorArea.classList.remove('hidden');
+    contentArea.classList.remove('hidden');
     updateOutlineVisibility();
     editorArea.value = file.content;
-    editorArea.focus();
+    if (file.type === 'md') {
+      centerPanel.classList.add('live-editing');
+      editorArea.classList.add('hidden');
+      renderEditingPreview();
+    } else {
+      contentArea.classList.add('hidden');
+      editorArea.classList.remove('hidden');
+    }
+    if (file.type !== 'md') editorArea.focus();
 
     const ext = path.split('.').pop().toLowerCase();
     editorArea.style.fontFamily = ['md','markdown'].includes(ext)
@@ -512,6 +654,14 @@
 
     isEditing = false;
     editFilePath = null;
+    draftContent = '';
+    liveBlocks = [];
+    pendingLiveBlock = -1;
+    clearTimeout(livePreviewTimer);
+    livePreviewVersion++;
+    centerPanel.classList.remove('live-editing');
+    editorArea.classList.remove('inline-source-editor');
+    ['top', 'left', 'width', 'height'].forEach(prop => editorArea.style.removeProperty(prop));
     btnEditToggle.textContent = '✏️ 编辑';
     btnEditToggle.classList.remove('active');
     editorArea.classList.add('hidden');
@@ -542,12 +692,19 @@
     }
   });
 
+  // 文件树的空白区域只收起当前 Markdown 块的源码层，不退出 Live Preview。
+  fileTree.addEventListener('click', (event) => {
+    if (isEditing && fm.getFile(editFilePath)?.type === 'md' && !event.target.closest('.tree-item')) {
+      closeLiveBlock();
+    }
+  });
+
   // ---- 保存 ----
   function doSave() {
     if (!isEditing || !editFilePath) return;
-    const newContent = editorArea.value;
     const file = fm.getFile(editFilePath);
     if (!file) return;
+    const newContent = file.type === 'md' ? draftContent : editorArea.value;
     file.content = newContent;
     if (file.type === 'code') symbolIndex.rebuild();
     setDirty(false);
@@ -569,8 +726,24 @@
   editorArea.addEventListener('input', () => {
     if (!isEditing || !editFilePath) return;
     const file = fm.getFile(editFilePath);
-    if (file && editorArea.value !== file.content) setDirty(true);
+    if (file && file.type === 'md') {
+      const block = liveBlocks[activeLiveBlock];
+      if (block) {
+        const nextSource = editorArea.value;
+        const delta = nextSource.length - (block.end - block.start);
+        draftContent = draftContent.slice(0, block.start) + nextSource + draftContent.slice(block.end);
+        block.end = block.start + nextSource.length;
+        block.source = nextSource;
+        for (let index = activeLiveBlock + 1; index < liveBlocks.length; index++) {
+          liveBlocks[index].start += delta;
+          liveBlocks[index].end += delta;
+        }
+        resizeLiveEditor();
+      }
+    }
+    if (file && (file.type === 'md' ? draftContent : editorArea.value) !== file.content) setDirty(true);
     else setDirty(false);
+    if (file?.type !== 'md') renderEditingPreview();
   });
 
   // ---- Toast ----

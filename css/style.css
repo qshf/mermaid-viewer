@@ -125,6 +125,33 @@ body {
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--surface);
 }
+#center-panel.live-editing {
+  position: relative;
+}
+#center-panel.live-editing .content-area {
+  width: 100%;
+}
+#center-panel.live-editing .live-preview-block {
+  width: 100%;
+  min-height: 1.5em;
+  cursor: text;
+}
+#center-panel.live-editing .editor-area.inline-source-editor {
+  display: block !important;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  resize: none;
+  overflow: hidden;
+}
 
 #right-panel {
   width: 280px; min-width: 220px; max-width: 360px;
